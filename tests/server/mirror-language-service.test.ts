@@ -302,6 +302,33 @@ describe('server mirror language service', {timeout: 15_000}, () => {
 			.some(message => message.includes("Type 'string' is not assignable to type 'number'"))).toBe(false)
 	})
 
+	it('refreshes property targets in an unchanged template when an imported component changes', () => {
+		let source = `import {html} from 'lupos.html'
+			import {Card} from './card'
+			const view = html\`<Card .reAnchor=\${'target'} .href="/" />\``
+		let componentFile = 'C:/project/card.ts'
+		let component = `import {Component} from 'lupos.html'
+			export class Card extends Component { static tagName: 'a' }`
+		let harness = createTestLanguageService(source, {[componentFile]: component})
+		let message = "Property 'reAnchor' does not exist on type 'HTMLAnchorElement'"
+		let position = source.indexOf('.reAnchor') + 1
+
+		expect(findDiagnostic(harness.service.getSemanticDiagnostics(harness.fileName), message)?.code).toBe(2339)
+
+		let updatedComponent = component.replace("tagName: 'a'", "tagName: 'a'; reAnchor = ''")
+		harness.update(updatedComponent, componentFile)
+		expect(diagnosticMessages(harness.service.getSemanticDiagnostics(harness.fileName))).toEqual([])
+		expect(harness.service.getDefinitionAtPosition(harness.fileName, position)).toContainEqual(
+			expect.objectContaining({
+				fileName: componentFile,
+				textSpan: {start: updatedComponent.indexOf('reAnchor'), length: 'reAnchor'.length},
+			})
+		)
+
+		harness.update(component, componentFile)
+		expect(findDiagnostic(harness.service.getSemanticDiagnostics(harness.fileName), message)?.code).toBe(2339)
+	})
+
 	it('keeps an ordinary TypeScript diagnostic exactly once in mirrored files', () => {
 		let source = `import {html, Component} from 'lupos.html'
 			class Card extends Component { count = 0 }

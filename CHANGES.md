@@ -1,6 +1,11 @@
 # Changes
 
 
+# 1.3.11
+
+- Refresh template property resolution when an imported component changes, so new properties resolve on the component without editing the template.
+
+
 # 1.3.10
 
 - Completing <lu:> now reuses the existing `>`, preventing the duplicated `>>`.

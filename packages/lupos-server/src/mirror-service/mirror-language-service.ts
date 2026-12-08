@@ -9,30 +9,33 @@ import {
 } from '../lupos-ts-module'
 
 
-/** Cached mirror source for one real SourceFile identity. */
+/** Cached projection of an application source. */
 interface MirrorSource {
-	/** Most recent real SourceFile represented by this cache entry. */
-	sourceFile: TS.SourceFile
+	/** Real Program revision used to generate this document. */
+	revision: number
 
-	/** Original text used to construct the mirror. */
-	sourceText: string
+	/** Revision when the generated snapshot last changed. */
+	version: number
 
 	/** Generated mirror document, or null when this file needs no mirror. */
 	document: MirrorDocument | null
 
-	/** Snapshot supplied to the mirror language service. */
-	snapshot: TS.IScriptSnapshot
+	/** Generated snapshot, or null when the host supplies the original. */
+	snapshot: TS.IScriptSnapshot | null
 }
 
 
 /** Provides a project-wide TypeScript language service over Lupos mirror documents. */
 export class MirrorLanguageService {
 
-	/** Mirror sources reused across equivalent TypeScript Program revisions. */
+	/** Mirror sources and their most recent generated snapshots. */
 	private readonly sourcesByFile: Map<string, MirrorSource> = new Map()
 
 	/** Real Program revision represented by the retained mirror sources. */
 	private sourcesProgram: TS.Program | null = null
+
+	/** Monotonic identifier for the current real Program. */
+	private revision: number = 0
 
 	/** Mirror host delegating project behavior to tsserver. */
 	private readonly host: TS.LanguageServiceHost
@@ -51,6 +54,7 @@ export class MirrorLanguageService {
 
 	/** Get the mirror TypeScript language service. */
 	getTypeScriptService(): TS.LanguageService {
+		this.updateSourcesProgram()
 		return this.service
 	}
 
@@ -98,58 +102,64 @@ export class MirrorLanguageService {
 		// Hiding it makes the secondary service build its own mirror Program.
 		Object.defineProperty(host, 'updateFromProject', {value: undefined})
 
-		host.getScriptSnapshot = fileName => this.getSnapshot(fileName, originalHost)
-		host.getScriptVersion = fileName => originalHost.getScriptVersion(fileName)
+		host.getScriptSnapshot = fileName => {
+			return this.getMirrorSource(fileName)?.snapshot
+				?? originalHost.getScriptSnapshot(fileName)
+				?? this.getOriginalSnapshot(fileName)
+		}
+		
+		host.getScriptVersion = fileName => {
+			let source = this.getMirrorSource(fileName)
+			return source?.document ? `lupos:${source.version}` : originalHost.getScriptVersion(fileName)
+		}
 
 		if (originalHost.getProjectVersion) {
-			host.getProjectVersion = () => originalHost.getProjectVersion!()
+			host.getProjectVersion = () => `${originalHost.getProjectVersion!()}:${this.revision}`
 		}
 
 		return host
 	}
 
-	/** Get a mirror snapshot or delegate files outside the current Program. */
-	private getSnapshot(fileName: string, originalHost: TS.LanguageServiceHost): TS.IScriptSnapshot | undefined {
-		let program = this.context.program
-		this.pruneSources(program)
-
-		let sourceFile = program.getSourceFile(fileName)
-		if (!sourceFile) {
-			return originalHost.getScriptSnapshot(fileName)
-		}
-
-		if (!isMirrorableSourceFile(program, sourceFile)) {
-			return originalHost.getScriptSnapshot(fileName)
-				?? ts.ScriptSnapshot.fromString(sourceFile.text)
-		}
-
-		let source = this.getMirrorSource(sourceFile, originalHost)
-		return source.snapshot
+	/** Fall back to the original Program for sources without host snapshots. */
+	private getOriginalSnapshot(fileName: string): TS.IScriptSnapshot | undefined {
+		let sourceFile = this.sourcesProgram?.getSourceFile(fileName)
+		return sourceFile && ts.ScriptSnapshot.fromString(sourceFile.text)
 	}
 
-	/** Build one source mirror and reuse it across equivalent Program revisions. */
-	private getMirrorSource(sourceFile: TS.SourceFile, originalHost: TS.LanguageServiceHost): MirrorSource {
+	/** Rebuild with current types, reusing the snapshot and version when its text matches. */
+	private getMirrorSource(fileName: string): MirrorSource | undefined {
+		let program = this.sourcesProgram
+		let sourceFile = program?.getSourceFile(fileName)
+		if (!program || !sourceFile || !isMirrorableSourceFile(program, sourceFile)) {
+			return undefined
+		}
+
 		let canonicalName = this.canonicalize(sourceFile.fileName)
+		// A tagged template requires a backtick. Avoid analyzing ordinary TypeScript files.
+		if (!sourceFile.text.includes('`')) {
+			this.sourcesByFile.delete(canonicalName)
+			return undefined
+		}
+
 		let cached = this.sourcesByFile.get(canonicalName)
 
-		if (cached && (cached.sourceFile === sourceFile || cached.sourceText === sourceFile.text)) {
-			cached.sourceFile = sourceFile
+		if (cached?.revision === this.revision) {
 			return cached
 		}
 
-		let document = buildTypeScriptMirror(ts, this.context.program, sourceFile)
+		// A component edit can change generated code in an otherwise unchanged template file.
+		let document = buildTypeScriptMirror(ts, program, sourceFile)
+		if (cached && document?.mirrorText === cached.document?.mirrorText) {
+			cached.revision = this.revision
+			cached.document = document
+			return cached
+		}
 
-		let originalSnapshot = originalHost.getScriptSnapshot(sourceFile.fileName)
-
-		let snapshot = document
-			? ts.ScriptSnapshot.fromString(document.mirrorText)
-			: originalSnapshot ?? ts.ScriptSnapshot.fromString(sourceFile.text)
-			
-		let source = {
-			sourceFile,
-			sourceText: sourceFile.text,
+		let source: MirrorSource = {
+			revision: this.revision,
+			version: this.revision,
 			document,
-			snapshot,
+			snapshot: document && ts.ScriptSnapshot.fromString(document.mirrorText),
 		}
 
 		this.sourcesByFile.set(canonicalName, source)
@@ -158,24 +168,19 @@ export class MirrorLanguageService {
 
 	/** Get the mirror document for a file in the current real Program. */
 	private getDocument(fileName: string): MirrorDocument | null {
-		let program = this.context.program
-		this.pruneSources(program)
-
-		let sourceFile = program.getSourceFile(fileName)
-		if (!sourceFile || !isMirrorableSourceFile(program, sourceFile)) {
-			return null
-		}
-
-		return this.getMirrorSource(sourceFile, this.context.languageServiceHost).document
+		this.updateSourcesProgram()
+		return this.getMirrorSource(fileName)?.document ?? null
 	}
 
-	/** Remove mirror sources that no longer belong to the current real Program. */
-	private pruneSources(program: TS.Program) {
+	/** Synchronize versions and remove sources that have left the real Program. */
+	private updateSourcesProgram() {
+		let program = this.context.program
 		if (program === this.sourcesProgram) {
 			return
 		}
 
 		this.sourcesProgram = program
+		this.revision++
 
 		let currentFiles = new Set(
 			program.getSourceFiles().map(sourceFile => this.canonicalize(sourceFile.fileName))

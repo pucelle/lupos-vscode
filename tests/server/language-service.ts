@@ -23,7 +23,7 @@ export interface TestLanguageService {
 	fileName: string
 	host: ts.LanguageServiceHost
 	service: ts.LanguageService
-	update(text: string): void
+	update(text: string, fileName?: string): void
 	read(fileName?: string): string
 }
 
@@ -71,8 +71,8 @@ export function createTestLanguageService(text: string, extraFiles: Record<strin
 		fileName,
 		host,
 		service,
-		update(newText) {
-			let file = files.get(fileName)!
+		update(newText, name = fileName) {
+			let file = files.get(name)!
 			file.text = newText
 			file.version++
 		},
