@@ -34,6 +34,19 @@ describe('client activation', () => {
 })
 
 describe('autoCompletion', () => {
+	it.each([
+		['paint`\n\t<${this.container}>', '<Rect />', '\t\t'],
+		['paint`\n\t<${this.container}>\n\t\t<Rect />', '</>', '\t'],
+		['paint`\n\t<Row>', '<${this.container}>', '\t\t'],
+	])('indents dynamic paint tags after %s', async (prefix, suffix, indent) => {
+		let document = new MockTextDocument(prefix + '\n' + suffix)
+		window.activeTextEditor = new MockTextEditor(document)
+		autoCompletion({document, contentChanges: [{rangeOffset: prefix.length, text: '\n'}]} as never)
+		await flushAsyncEdits()
+
+		expect(document.text).toBe(prefix + '\n' + indent + suffix)
+	})
+
 	it('inserts braces and places the cursor between them', async () => {
 		let document = new MockTextDocument('const view = html`<div>$')
 		let editor = new MockTextEditor(document)
@@ -167,6 +180,63 @@ describe('autoCompletion', () => {
 
 		expect(document.text).toBe(expected)
 		expect(editor.selection.active).toEqual(new Position(2, 2))
+	})
+
+	it.each([
+		{lineBreak: '\n', indent: '\t\t', inserted: '\t\t\t'},
+		{lineBreak: '\r\n', indent: '    ', inserted: '  '},
+	])('aligns a closing tag after interpolations with its opener using $indent', async ({lineBreak, indent, inserted}) => {
+		let prefix = [
+			'\treturn html`',
+			indent + '<div>',
+			indent + "\t${t('warlock_pets_bind_level', granted.minimum_skill_level)}: ${name}",
+		].join(lineBreak)
+		let suffix = '</div>`'
+		let insertedText = lineBreak + inserted
+		let document = new MockTextDocument(prefix + insertedText + suffix)
+		let editor = new MockTextEditor(document)
+		window.activeTextEditor = editor
+
+		autoCompletion({document, contentChanges: [{rangeOffset: prefix.length, text: insertedText}]} as never)
+		await flushAsyncEdits()
+
+		expect(document.text).toBe(prefix + lineBreak + indent + suffix)
+		expect(editor.selection.active).toEqual(new Position(3, indent.length))
+	})
+
+	it.each([
+		{lineBreak: '\n', indent: '\t\t', inserted: '\t\t\t'},
+		{lineBreak: '\r\n', indent: '    ', inserted: '  '},
+	])('aligns the final tooltip brace with the interpolation line using $indent', async ({lineBreak, indent, inserted}) => {
+		let prefix = [
+			'return html`<div',
+			indent + ':tooltip=${description,',
+			indent + "\t{position: 'l', touchFallback: true, className: 'monster-modifier-tooltip'}",
+		].join(lineBreak)
+		let insertedText = lineBreak + inserted
+		let suffix = '}></div>`'
+		let document = new MockTextDocument(prefix + insertedText + suffix)
+		let editor = new MockTextEditor(document)
+		window.activeTextEditor = editor
+
+		autoCompletion({document, contentChanges: [{rangeOffset: prefix.length, text: insertedText}]} as never)
+		await flushAsyncEdits()
+
+		expect(document.text).toBe(prefix + lineBreak + indent + suffix)
+		expect(editor.selection.active).toEqual(new Position(3, indent.length))
+	})
+
+	it('leaves an inner object closing brace at its own indentation', async () => {
+		let prefix = 'return html`<div\n\t:tooltip=${description,\n\t\t{position: "l"'
+		let insertedText = '\n\t\t'
+		let text = prefix + insertedText + '}}></div>`'
+		let document = new MockTextDocument(text)
+		window.activeTextEditor = new MockTextEditor(document)
+
+		autoCompletion({document, contentChanges: [{rangeOffset: prefix.length, text: insertedText}]} as never)
+		await flushAsyncEdits()
+
+		expect(document.text).toBe(text)
 	})
 
 	it('aligns a self-closing delimiter with a multi-line opening tag', async () => {

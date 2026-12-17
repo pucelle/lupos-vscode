@@ -1,6 +1,18 @@
 # Changes
 
 
+# 1.4.0
+
+- Added support for `paint` templates from `lupos.paint`, including syntax highlighting, typed completions, auto-imports, diagnostics, hover, navigation, references and rename.
+- Added tag closing, linked editing, indentation, formatting and folding for paint templates.
+
+
+# 1.3.12
+
+- Pressing Enter before a closing tag now aligns it with the matching opening tag.
+- Pressing Enter before the closing `}` of a template interpolation now matches the indentation of the line containing `${`.
+
+
 # 1.3.11
 
 - Refresh template property resolution when an imported component changes, so new properties resolve on the component without editing the template.

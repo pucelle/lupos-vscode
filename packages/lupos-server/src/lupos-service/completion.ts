@@ -2,6 +2,7 @@ import type TS from 'typescript'
 import {TemplatePart, TemplatePartType, TemplateSlotPlaceholder, TemplatePartPiece, TemplatePartPieceType, LUPOS_FLOW_CONTROL_TAGS, LUPOS_BINDING_MODIFIERS, LUPOS_SIMULATED_EVENTS, LUPOS_DOM_EVENT_MODIFIERS, LUPOS_DOM_EVENT_CATEGORIES, LUPOS_COMPONENT_ATTRIBUTES, getBindingModifierCompletionItems, findCompletionDataItem, filterCompletionDataItems} from '../lupos-ts-module'
 import {ProjectContext, ts} from '../core'
 import {WorkSpaceAnalyzer} from './analyzer'
+import {PaintCompletion} from './paint-completion'
 import {DOMStyleProperties, DOMElementEvents, filterBooleanAttributeCompletionItems, filterDOMElementCompletionItems, CompletionItem, assignCompletionItems} from '../complete-data'
 import {Template} from '../template-service'
 import {makeCompletionEntryDetails, makeCompletionInfo} from './helpers/completion-converter'
@@ -25,15 +26,19 @@ export class LuposCompletion {
 	readonly analyzer: WorkSpaceAnalyzer
 	readonly context: ProjectContext
 
+	/** Paint constructors and members for this program. */
+	private paint: PaintCompletion
+
 	constructor(analyzer: WorkSpaceAnalyzer) {
 		this.analyzer = analyzer
 		this.context = analyzer.context
+		this.paint = new PaintCompletion(analyzer)
 	}
 
 	getCompletionInfo(part: TemplatePart, piece: TemplatePartPiece, template: Template): TS.CompletionInfo {
 		let items = this.getCompletionItems(part, piece, template)
 
-		if (piece.type === TemplatePartPieceType.TagName) {
+		if (template.tagName !== 'paint' && piece.type === TemplatePartPieceType.TagName) {
 			for (let i = 0; i < items.length; i++) {
 				let item = items[i]
 
@@ -54,6 +59,14 @@ export class LuposCompletion {
 		}
 
 		let info = makeCompletionInfo(items, part, piece)
+
+		if (template.tagName === 'paint') {
+			for (let entry of info.entries) {
+				if (entry.labelDetails?.description) {
+					entry.hasAction = true
+				}
+			}
+		}
 
 		if (piece.type === TemplatePartPieceType.TagName) {
 			this.addControlTagSnippets(info, part, piece, template)
@@ -106,6 +119,13 @@ export class LuposCompletion {
 			return undefined
 		}
 
+		if (template.tagName === 'paint') {
+			let importPath = item.infoDescription
+			let textChange = importPath && this.analyzer.exports.makeTextChange(name, importPath, template.sourceFile)
+			let change = importPath && textChange ? {importPath, textChange} : undefined
+			return makeCompletionEntryDetails(item, part, piece, change)
+		}
+
 		// When have local reference.
 		let ref = template.getReferenceByName(item.name)
 		if (ref) {
@@ -117,6 +137,10 @@ export class LuposCompletion {
 	}
 
 	protected getCompletionItems(part: TemplatePart, piece: TemplatePartPiece, template: Template): CompletionItem[] {
+		if (template.tagName === 'paint') {
+			return this.paint.getItems(part, piece, template)
+		}
+
 		let items: CompletionItem[] = []
 
 		// Print part

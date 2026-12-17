@@ -30,13 +30,7 @@ export class TemplateProvider {
 			return null
 		}
 
-		let template = this.templateCache.get(sourceFile, taggedNode)
-		if (!template) {
-			template = this.createTemplate(taggedNode)
-			this.templateCache.add(sourceFile, taggedNode, template)
-		}
-
-		return template
+		return this.getOrCreateTemplate(sourceFile, taggedNode)
 	}
 
 	/** Get template node, but limit only the literal part. */
@@ -47,65 +41,72 @@ export class TemplateProvider {
 			return null
 		}
 
-		// Find html`...`
+		// Only the innermost tag owns this literal.
 		let taggedNode = this.context.helper.findOutward(currentNode, ts.isTaggedTemplateExpression)
 
 		// Must recheck tag kind.
-		if (!taggedNode) {
+		if (!taggedNode || offset <= taggedNode.template.getStart() || offset > taggedNode.template.end) {
 			return null
 		}
 
 		// Check tag name is allowed.
-		if (!this.isConfiguredTagName(taggedNode.tag)) {
+		if (!this.resolveTag(taggedNode.tag)) {
 			return null
 		}
 
 		return taggedNode
 	}
 
-	/** Test whether be `html, css, svg` tag. */
-	private isConfiguredTagName(tag: TS.Expression): boolean {
-		let text = tag.getText()
-		let lastPart = text.match(/\w+$/)?.[0]
-
-		if (!lastPart || !PluginConfig.tags.includes(lastPart)) {
-			return false
+	/** Use the imported name even for aliases and namespace access. */
+	private resolveTag(tag: TS.Expression): Template['tagName'] | undefined {
+		let {symbol} = this.context.helper
+		let imported = symbol.resolveImport(tag)
+		if (imported?.moduleName === 'lupos.paint' && imported.memberName === 'paint') {
+			return 'paint'
 		}
 
-		return this.context.helper.symbol.isImportedFrom(tag, lastPart, 'lupos.html')
+		if (imported && PluginConfig.tags.includes(imported.memberName)
+			&& symbol.isImportedFrom(tag, imported.memberName, 'lupos.html')
+		) {
+			return imported.memberName as Template['tagName']
+		}
+
+		return undefined
 	}
 
-	private createTemplate(taggedNode: TS.TaggedTemplateExpression) {
-		let templateLiteral = taggedNode.template
-		let tagName = taggedNode.tag.getText() as 'html' | 'css' | 'svg'
-		let scopeTree = this.getScopeTreeBy(taggedNode.getSourceFile())
+	/** Reuse parsed markup until the source or its program's type checker changes. */
+	private getOrCreateTemplate(source: TS.SourceFile, node: TS.TaggedTemplateExpression) {
+		let template = this.templateCache.get(source, node)
+		if (!template || template.helper !== this.context.helper) {
+			let tagName = this.resolveTag(node.tag)!
+			template = new Template(tagName, node.template, this.getScopeTreeBy(source), this.context)
+			this.templateCache.add(source, node, template)
+		}
 
-		return new Template(
-			tagName,
-			templateLiteral,
-			scopeTree,
-			this.context,
-		)
+		return template
 	}
 
 	/** Get all Template from source file. */
-	getAllTemplates(fileName: string): Template[] {
+	getAllTemplates(fileName: string, filter?: (tag: Template['tagName']) => boolean): Template[] {
 		let sourceFile = this.context.program.getSourceFile(fileName)
 		if (!sourceFile) {
 			return []
 		}
 
 		let taggedNodes = this.context.helper.findAllInward(sourceFile, ts.isTaggedTemplateExpression)
-		taggedNodes = taggedNodes.filter(node => this.isConfiguredTagName(node.tag))
+		taggedNodes = taggedNodes.filter(node => {
+			let tag = this.resolveTag(node.tag)
+			return tag && (!filter || filter(tag))
+		})
 
-		return taggedNodes.map(node => this.createTemplate(node))
+		return taggedNodes.map(node => this.getOrCreateTemplate(sourceFile, node))
 	}
 
 	/** Get ScopeTree from specified source file. */
 	getScopeTreeBy(sourceFile: TS.SourceFile): ScopeTree {
 		let scopeTree = this.scopeTreeCache.get(sourceFile)
 
-		if (!scopeTree) {
+		if (!scopeTree || scopeTree.helper !== this.context.helper) {
 			scopeTree = this.createScopeTree(sourceFile)
 			this.scopeTreeCache.add(sourceFile, scopeTree)
 		}

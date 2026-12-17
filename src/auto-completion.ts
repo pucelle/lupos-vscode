@@ -15,6 +15,10 @@ interface AutoInsertingItem {
 	insert: string
 }
 
+
+/** Leading whitespace and tag name on a closing line. */
+const CLOSING_TAG_RE = /^([\t ]*)<\/([\w:$-]*)[\t ]*>/
+
 // May upgrade to `auto replacing items` to be more magic.
 const AutoInsertedItems: AutoInsertingItem[] = [
 	{
@@ -77,7 +81,7 @@ function restoreClosingTagIndent(
 	}
 
 	let line = document.lineAt(lineNumber).text
-	let closingTagMatch = line.match(/^(\s*)<\/([\w:$-]+)>/)
+	let closingTagMatch = line.match(CLOSING_TAG_RE)
 	if (!closingTagMatch) {
 		return false
 	}
@@ -127,7 +131,9 @@ function restoreClosingTagIndent(
 /** Find the indentation of the last unmatched opening tag with this name. */
 function findUnmatchedOpeningTagIndent(text: string, tagName: string): string | null {
 	let escapedName = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-	let tagRE = new RegExp(`<\\/?${escapedName}(?=[\\s/>])[^>]*>`, 'g')
+	let tagRE = tagName
+		? new RegExp(`<\\/?${escapedName}(?=[\\s/>])[^>]*>`, 'g')
+		: /<\$\{[^}]+\}[^>]*>|<\/>/g
 	let openingIndents: string[] = []
 
 	for (let match of text.matchAll(tagRE)) {
@@ -211,8 +217,23 @@ async function autoInsertTemplateSlot(start: number, insertedText: string) {
 		let charsAfter = document.getText().slice(end, end + 2)
 		let insertIndentCount = getIndentCount(insertedText.slice(lineBreak.length))
 
+		if (charAfter === '}' && /^\r?\n[\t ]*$/.test(insertedText)) {
+			if (scanner.interpolationStartOffset !== null) {
+				let opening = document.positionAt(scanner.interpolationStartOffset)
+				let indent = document.lineAt(opening).text.match(/^[\t ]*/)![0]
+				await alignNewLine(editor, document.positionAt(end), indent)
+			}
+
+			return
+		}
+
+		if (charsAfter === '</' && /^\r?\n[\t ]*$/.test(insertedText)) {
+			await alignClosingTag(editor, end, textBefore.slice(templateStartOffset + 1))
+			return
+		}
+
 		// Opening tags align with preceding content, or nest inside an opening tag.
-		if (/^<[A-Za-z]/.test(document.getText().slice(end, end + 2))) {
+		if (/^<[A-Za-z$]/.test(charsAfter)) {
 			let previousLine = document.lineAt(position).text
 			await indentNewLine(editor, end, getContentIndentCount(previousLine))
 		}
@@ -293,6 +314,39 @@ async function autoInsertTemplateSlot(start: number, insertedText: string) {
 	}
 }
 
+/** Copy the matching opening tag's indentation when Enter moves a closing tag. */
+async function alignClosingTag(editor: vscode.TextEditor, end: number, templateBefore: string) {
+	let position = editor.document.positionAt(end)
+	let match = editor.document.lineAt(position).text.match(CLOSING_TAG_RE)
+	if (!match) {
+		return
+	}
+
+	let indent = findUnmatchedOpeningTagIndent(templateBefore, match[2])
+	if (indent !== null) {
+		await alignNewLine(editor, position, indent)
+	}
+}
+
+
+/** Replace the indentation inserted by Enter and keep the cursor before the delimiter. */
+async function alignNewLine(editor: vscode.TextEditor, position: vscode.Position, indent: string) {
+	if (editor.document.lineAt(position).text.slice(0, position.character) === indent) {
+		return
+	}
+
+	let lineStart = new vscode.Position(position.line, 0)
+	let applied = await editor.edit(builder => {
+		builder.replace(new vscode.Range(lineStart, position), indent)
+	})
+
+	if (applied) {
+		let cursor = new vscode.Position(position.line, indent.length)
+		editor.selection = new vscode.Selection(cursor, cursor)
+	}
+}
+
+
 /** Find the opening line of the unfinished tag before a line break. */
 function getPreviousTagStartLine(position: vscode.Position, document: vscode.TextDocument): string | null {
 	for (let lineNumber = position.line; lineNumber >= 0; lineNumber--) {
@@ -314,7 +368,7 @@ function getPreviousTagStartLine(position: vscode.Position, document: vscode.Tex
 
 /** Indent child content after a template quote or opening tag; otherwise align siblings. */
 function getContentIndentCount(previousLine: string): number {
-	let openingTag = previousLine.match(/(?:^|`|\s)(<[A-Za-z][\w:-]*(?:\s+[^<>]*)?>)\s*$/)?.[1]
+	let openingTag = previousLine.match(/(?:^|`|\s)(<(?:[A-Za-z][\w:-]*|\$\{[^}]+\})(?:\s+[^<>]*)?>)\s*$/)?.[1]
 	let startsContent = previousLine.trimEnd().endsWith('`')
 		|| !!openingTag && !openingTag.endsWith('/>')
 

@@ -6,7 +6,7 @@ import {ts} from '../../core'
 
 
 export function makeQuickInfo(item: CompletionItem | undefined, part: TemplatePart, piece: TemplatePartPiece): TS.QuickInfo | undefined{
-	if (!item?.description) {
+	if (!item?.description && !item?.detail) {
 		return undefined
 	}
 
@@ -36,7 +36,7 @@ export function makeQuickInfo(item: CompletionItem | undefined, part: TemplatePa
 
 	headers.push({
 		kind: ts.SymbolDisplayPartKind[getSymbolDisplayPartKind(part, piece)],
-		text: headerText,
+		text: item.detail ? headerText + ': ' + item.detail : headerText,
 	})
 
 	if (item.description) {

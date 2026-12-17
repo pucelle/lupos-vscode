@@ -55,13 +55,6 @@ export interface TemplateLanguageService {
 		modifier: DiagnosticModifier
 	): void
 
-	getFormattingEditsForRange?(
-		template: Template,
-		start: number,
-		end: number,
-		settings: TS.EditorSettings
-	): TS.TextChange[]
-
 	getSupportedCodeFixes?(): number[]
 
 	getCodeFixesAtPosition?(

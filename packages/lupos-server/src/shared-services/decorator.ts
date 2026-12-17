@@ -5,8 +5,9 @@
 import type TS from 'typescript'
 import {Template, TemplateProvider, TemplateLanguageService, TemplateServiceRouter} from '../template-service'
 import {ProjectContext, ts} from '../core'
-import {DiagnosticModifier} from '../lupos-ts-module'
+import {DiagnosticModifier, getPaintTemplateDiagnostics} from '../lupos-ts-module'
 import {MirrorService} from '../mirror-service'
+import {formatPaint, getPaintFolds, getPaintTagPair} from '../template-service/paint-markup'
 
 
 /** from `(A, B) => C` to `(D: () => C, A, B) => C` */
@@ -45,7 +46,8 @@ export class TSLanguageServiceProxy {
 		this.wrapGetDefinitionAndBoundSpan()
 		this.wrapGetSemanticDiagnostics()
 		this.wrapGetSyntacticDiagnostics()
-		this.wrapGetFormattingEditsForRange()
+		this.wrapFormatting()
+		this.wrapLinkedEditing()
 		this.wrapGetCodeFixesAtPosition()
 		this.wrapGetSupportedCodeFixes()
 		this.wrapGetSignatureHelpItemsAtPosition()
@@ -65,6 +67,9 @@ export class TSLanguageServiceProxy {
 		// Or will have conflict with other plugins like Vue.
 		for (let {name, wrapper} of this.wrappers) {
 			let rawServiceFn = rawLanguageService[name]
+			if (typeof rawServiceFn !== 'function') {
+				continue
+			}
 
 			rawLanguageService[name] = (...args: any[]) => {
 				let callOriginal = () => rawServiceFn(...args)
@@ -97,7 +102,8 @@ export class TSLanguageServiceProxy {
 			// Replace with lupos template completion.
 			let temOffset = template.globalOffsetToLocal(gloOffset)
 			let withinValueRange = template.isWithinValueRange(gloOffset)
-			let info = this.templateService.getCompletionsAtPosition!(template, temOffset, gloOffset, options)
+			let info = this.withTemplateTypes(template, () =>
+				this.templateService.getCompletionsAtPosition!(template, temOffset, gloOffset, options))
 			
 			let mirrorInfo = withinValueRange
 				? this.mirrorService.getCompletionsAtPosition(fileName, gloOffset, options)
@@ -115,6 +121,11 @@ export class TSLanguageServiceProxy {
 
 			return info
 		})
+	}
+
+	/** Resolve dynamic constructors against their enclosing paint control flow. */
+	private withTemplateTypes<T>(template: Template, callback: () => T): T {
+		return template.tagName === 'paint' ? this.mirrorService.withPaintTypes(template.helper, callback) : callback()
 	}
 
 	/** From template origin to global origin. */
@@ -197,7 +208,8 @@ export class TSLanguageServiceProxy {
 				}
 			}
 
-			let entry = this.templateService.getCompletionEntryDetails!(template, temOffset, gloOffset, name, options)
+			let entry = this.withTemplateTypes(template, () =>
+				this.templateService.getCompletionEntryDetails!(template, temOffset, gloOffset, name, options))
 
 			if (withinValueRange && !entry) {
 				return callOriginal()
@@ -226,7 +238,8 @@ export class TSLanguageServiceProxy {
 			// Replace with lupos template completion.
 			let temOffset = template.globalOffsetToLocal(gloOffset)
 			let withinValueRange = template.isWithinValueRange(gloOffset)
-			let info = this.templateService.getQuickInfoAtPosition!(template, temOffset, gloOffset)
+			let info = this.withTemplateTypes(template, () =>
+				this.templateService.getQuickInfoAtPosition!(template, temOffset, gloOffset))
 
 			if (info) {
 				this.translateTextSpan(info.textSpan, template)
@@ -249,11 +262,8 @@ export class TSLanguageServiceProxy {
 
 			let temOffset = template.globalOffsetToLocal(gloOffset)
 
-			let templateDefinitions = this.templateService.getDefinitionAtPosition?.(
-				template,
-				temOffset,
-				gloOffset
-			)
+			let templateDefinitions = this.withTemplateTypes(template, () =>
+				this.templateService.getDefinitionAtPosition?.(template, temOffset, gloOffset))
 			
 			if (templateDefinitions && templateDefinitions.length > 0) {
 				return [...templateDefinitions]
@@ -276,11 +286,9 @@ export class TSLanguageServiceProxy {
 			}
 
 			let temOffset = template.globalOffsetToLocal(gloOffset)
-			let templateResult = this.templateService.getDefinitionAndBoundSpan?.(
-				template,
-				temOffset,
-				gloOffset
-			)
+			let templateResult = this.withTemplateTypes(template, () =>
+				this.templateService.getDefinitionAndBoundSpan?.(template, temOffset, gloOffset))
+
 			if (templateResult?.definitions && templateResult.definitions.length > 0) {
 				return templateResult
 			}
@@ -333,7 +341,16 @@ export class TSLanguageServiceProxy {
 			let modifier = new DiagnosticModifier(this.context.helper)
 			modifier.setSourceFile(sourceFile)
 
-			for (let template of this.templateProvider.getAllTemplates(fileName)) {
+			if (sourceFile.text.includes('lupos.paint')) {
+				let paintDiagnostics = this.mirrorService.withPaintTypes(this.context.helper, () =>
+					getPaintTemplateDiagnostics(ts, this.context.program, sourceFile))
+
+				for (let diagnostic of paintDiagnostics) {
+					modifier.addDiagnostic(diagnostic)
+				}
+			}
+
+			for (let template of this.templateProvider.getAllTemplates(fileName, tag => tag !== 'paint')) {
 				this.templateService.modifySemanticDiagnostics!(template, modifier)
 			}
 
@@ -359,31 +376,63 @@ export class TSLanguageServiceProxy {
 		})
 	}
 
-	private wrapGetFormattingEditsForRange() {
-		if (!this.templateService.getFormattingEditsForRange) {
-			return
+	/** TypeScript owns expressions and the paint formatter owns standalone markup. */
+	private wrapFormatting() {
+		this.wrap('getFormattingEditsForRange', (original, file, start, end, options) =>
+			this.formatTemplates(original(), file, start, end, options))
+
+		this.wrap('getFormattingEditsForDocument', (original, file, options) =>
+			this.formatTemplates(original(), file, 0, Infinity, options))
+	}
+
+	/** Combine edits in source order for document and selection formatting. */
+	private formatTemplates(
+		original: TS.TextChange[],
+		file: string,
+		start: number,
+		end: number,
+		options: TS.EditorSettings | TS.EditorOptions
+	) {
+		if ('IndentSize' in options) {
+			options = {indentSize: options.IndentSize, convertTabsToSpaces: options.ConvertTabsToSpaces}
 		}
 
-		this.wrap('getFormattingEditsForRange', (callOriginal, fileName: string, startGlo: number, endGlo: number, options: TS.FormatCodeSettings) => {
-			let changes: TS.TextChange[] = []
+		let changes: TS.TextChange[] = []
+		for (let template of this.templateProvider.getAllTemplates(file, tag => tag === 'paint')) {
+			if (template.intersectWith(start, end)) {
+				changes.push(...formatPaint(template, start, end, options))
+			}
+		}
 
-			for (let template of this.templateProvider.getAllTemplates(fileName)) {
-				if (!template.intersectWith(startGlo, endGlo)) {
-					continue
-				}
+		return changes.length ? [...original, ...changes].sort((a, b) => a.span.start - b.span.start) : original
+	}
 
-				let startTem = template.globalOffsetToLocal(startGlo)
-				let endTem = template.globalOffsetToLocal(endGlo)
-				
-				for (let change of this.templateService.getFormattingEditsForRange!(template, startTem, endTem, options)) {
-					this.translateTextSpan(change.span, template)
-					changes.push(change)
-				}
+	/** Link paired paint names while preserving TypeScript's behavior inside expressions. */
+	private wrapLinkedEditing() {
+		this.wrap('getLinkedEditingRangeAtPosition', (original, file, position) =>
+			this.getPaintTagPairAt(file, position) ?? original())
+
+		this.wrap('getDocumentHighlights', (original, file, position, files) => {
+			let pair = this.getPaintTagPairAt(file, position)
+			if (!pair || !files.includes(file)) {
+				return original()
 			}
 
-			// Merge original formatting edits with template ones.
-			return [...callOriginal(), ...changes]
+			return [{
+				fileName: file,
+				highlightSpans: pair.ranges.map(textSpan => ({textSpan, kind: ts.HighlightSpanKind.reference})),
+			}]
 		})
+	}
+
+	/** Share exact source spans between linked editing and highlighting. */
+	private getPaintTagPairAt(file: string, position: number) {
+		let template = this.templateProvider.getTemplateAt(file, position)
+		if (template?.tagName === 'paint' && !template.isWithinValueRange(position)) {
+			return getPaintTagPair(template, template.globalOffsetToLocal(position))
+		}
+
+		return undefined
 	}
 
 	private wrapGetCodeFixesAtPosition() {
@@ -438,10 +487,6 @@ export class TSLanguageServiceProxy {
 	}
 
 	private wrapGetSignatureHelpItemsAtPosition() {
-		if (!this.templateService.getSignatureHelpItemsAtPosition) {
-			return
-		}
-
 		this.wrap('getSignatureHelpItems', (callOriginal, fileName: string, gloOffset: number, options?: TS.SignatureHelpItemsOptions) => {
 			let template = this.templateProvider.getTemplateAt(fileName, gloOffset)
 			if (!template) {
@@ -455,7 +500,7 @@ export class TSLanguageServiceProxy {
 
 			let temOffset = template.globalOffsetToLocal(gloOffset)
 			let withinValueRange = template.isWithinValueRange(gloOffset)
-			let items = this.templateService.getSignatureHelpItemsAtPosition!(template, temOffset, gloOffset, options)
+			let items = this.templateService.getSignatureHelpItemsAtPosition?.(template, temOffset, gloOffset, options)
 
 			if (items) {
 				this.translateTextSpan(items.applicableSpan, template)
@@ -479,6 +524,11 @@ export class TSLanguageServiceProxy {
 			let spans: TS.OutliningSpan[] = []
 
 			for (let template of this.templateProvider.getAllTemplates(fileName)) {
+				if (template.tagName === 'paint') {
+					spans.push(...getPaintFolds(template))
+					continue
+				}
+
 				for (let outliningSpan of this.templateService.getOutliningSpans!(template)) {
 					this.translateTextSpan(outliningSpan.textSpan, template)
 					this.translateTextSpan(outliningSpan.hintSpan, template)
@@ -493,6 +543,11 @@ export class TSLanguageServiceProxy {
 	}
 
 	private wrapGetReferencesAtPosition() {
+		this.wrap('getReferencesAtPosition', (original, file, position) => {
+			let symbols = this.mirrorService.findReferences(file, position)
+			return symbols?.length ? symbols.flatMap(symbol => symbol.references) : original()
+		})
+
 		this.wrap('findReferences', (callOriginal, fileName: string, gloOffset: number) => {
 			let mirrorSymbols = this.mirrorService.findReferences(fileName, gloOffset)
 			if (mirrorSymbols && mirrorSymbols.length > 0) {

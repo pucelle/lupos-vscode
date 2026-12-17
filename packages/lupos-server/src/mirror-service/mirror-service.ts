@@ -1,6 +1,6 @@
 import type TS from 'typescript'
 import {ProjectContext} from '../core'
-import {MirrorCapability} from '../lupos-ts-module'
+import {Helper, MirrorCapability} from '../lupos-ts-module'
 import {MirrorLanguageService} from './mirror-language-service'
 import {MirrorResultMapper} from './mirror-result-mapper'
 
@@ -17,6 +17,23 @@ export class MirrorService {
 	constructor(context: ProjectContext) {
 		this.mirror = new MirrorLanguageService(context)
 		this.mapper = new MirrorResultMapper(this.mirror)
+	}
+
+	/** Supply loop-local types to the shared paint analyzer only for the current request. */
+	withPaintTypes<T>(helper: Helper, callback: () => T): T {
+		let types = new Map<TS.Node, ReturnType<MirrorLanguageService['getTemplateType']>>()
+
+		return helper.types.withOriginalTypes(() => {
+			helper.types.setTemplateTypeQuery(node => {
+				if (!types.has(node)) {
+					types.set(node, this.mirror.getTemplateType(node))
+				}
+
+				return types.get(node)
+			})
+
+			return callback()
+		})
 	}
 
 	/** Get mirror completions at a real source position. */

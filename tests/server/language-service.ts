@@ -4,6 +4,7 @@ import pluginFactory from '../../packages/lupos-server/src/index'
 const LuposTypes = `
 declare module 'lupos.html' {
 	export function html(strings: TemplateStringsArray, ...values: unknown[]): unknown
+	export function svg(strings: TemplateStringsArray, ...values: unknown[]): unknown
 	export function css(strings: TemplateStringsArray, ...values: unknown[]): unknown
 	export class EventFirer<Events = {}> {}
 	export class Component<Events = {}> extends EventFirer<Events> {

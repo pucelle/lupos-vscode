@@ -3,7 +3,7 @@
     VSCode Lupos
 </h1>
 
-This vscode plugin provides Syntax Highlighting and IntelliSense for Tagged Template in [lupos.html](https://github.com/pucelle/lupos.html).
+This VS Code extension provides syntax highlighting and IntelliSense for tagged templates in [lupos.html](https://github.com/pucelle/lupos.html) and [lupos.paint](https://github.com/pucelle/lupos.paint).
 
 
 
@@ -18,6 +18,23 @@ For Lupos Template Literal, this plugin provides:
 - Diagnostics
 - Quick Fix for import missing
 - Renaming for Component, Property, Binding.
+
+## Paint templates
+
+Import `paint` from `lupos.paint`. The language service recognizes named imports, aliases and namespace access.
+
+```ts
+import {paint, Row, Rect, Text} from 'lupos.paint'
+
+let view = paint`
+    <Row .gap=${10}>
+        <Rect .width=${100} .height=${30} .fill=${'red'} />
+        <Text>Hello</Text>
+    </Row>
+`
+```
+
+Tag suggestions include local paint elements and auto-imports. Type `.`, `@`, `:` or `?:` to complete writable properties, declared events and bindings. The shared compiler checks template structure and TypeScript expressions, including loop variables and nested templates.
 
 
 

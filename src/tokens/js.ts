@@ -21,13 +21,13 @@ const BracketRE = /[()\[\]{}"'`\/]/g
 
 /** 
  * Scan for embedded html and css codes within js or ts files.
- * Note: this is a very simple scanner, it ignore template nesting.
  */
 export class JSTokenScanner extends AnyTokenScanner {
 
 	declare protected state: ScanState
-	private bracketStack: string[] = []
-	private bracketExpect: string | null = null
+
+	/** Offset of the dollar sign when the next brace would close an interpolation. */
+	interpolationStartOffset: number | null = null
 
 	startTemplateQuoteOffset: number = -1
 
@@ -63,8 +63,15 @@ export class JSTokenScanner extends AnyTokenScanner {
 	 * Supported language js, css, sass, less.
 	 */
 	protected readBracketed(): boolean {
+		let start = this.offset
+		let brackets: string[] = []
+
 		while (this.state !== ScanState.EOF) {
 			if (!this.readUntilToMatch(BracketRE)) {
+				if (brackets.length === 1 && brackets[0] === '}') {
+					this.interpolationStartOffset = start - 1
+				}
+
 				break
 			}
 			
@@ -79,8 +86,13 @@ export class JSTokenScanner extends AnyTokenScanner {
 			
 			// '|`...`'
 			else if (char === '`') {
+				let outerQuote = this.startTemplateQuoteOffset
 				this.enterState(ScanState.WithinTemplateLiteral)
 				this.onWithinTemplateLiteral()
+				if (!this.isEnded()) {
+					this.startTemplateQuoteOffset = outerQuote
+				}
+
 				continue
 			}
 
@@ -101,21 +113,14 @@ export class JSTokenScanner extends AnyTokenScanner {
 			// Eat the char.
 			this.offset += 1
 
-			if (char === this.bracketExpect) {
-				if (this.bracketStack.length > 0) {
-					this.bracketExpect = this.bracketStack.pop()!
-				}
-				else {
-					this.bracketExpect = null
+			if (char === brackets.at(-1)) {
+				brackets.pop()
+				if (brackets.length === 0) {
 					break
 				}
 			}
 			else if (char === '[' || char === '(' || char === '{') {
-				if (this.bracketExpect) {
-					this.bracketStack.push(this.bracketExpect)
-				}
-
-				this.bracketExpect = BRACKETS_MAP[char]
+				brackets.push(BRACKETS_MAP[char])
 			}
 		}
 

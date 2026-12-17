@@ -11,21 +11,28 @@ export class Template extends TemplateBasis implements OriginTranslator {
 
 	readonly context: ProjectContext
 
-	/** All embedded documents, include document of current template. */
-	readonly embedded: TemplateEmbeddedRegions
+	/** Paint markup only needs the shared tree and position mapper. */
+	private regions?: TemplateEmbeddedRegions
+
+	/** Parse native language regions on first use. */
+	get embedded(): TemplateEmbeddedRegions {
+		return this.regions ??= new TemplateEmbeddedRegions(this)
+	}
 
 	/** Parsed template slots. */
 	readonly parts: TemplatePart[] = []
 
-	constructor(tagName: 'html' | 'svg' | 'css', node: TS.TemplateLiteral, scopeTree: ScopeTree, context: ProjectContext) {
+	constructor(tagName: TemplateBasis['tagName'], node: TS.TemplateLiteral, scopeTree: ScopeTree, context: ProjectContext) {
 		let {string, mapper} = TemplateSlotPlaceholder.toTemplateContent(node)
 		let valueNodes = TemplateSlotPlaceholder.extractTemplateValues(node)
-		let root = HTMLRoot.fromString(string)
+
+		// A tag still being typed at EOF needs a delimiter for the shared scanner.
+		let incompleteTag = tagName === 'paint' && /<[A-Za-z][\w:$-]*$/.test(string)
+		let root = HTMLRoot.fromString(incompleteTag ? string + ' ' : string)
 
 		super(tagName, node, string, root, valueNodes, mapper, scopeTree, context.helper)
 
 		this.context = context
-		this.embedded = new TemplateEmbeddedRegions(this)
 
 		this.initParts()
 	}
@@ -117,7 +124,7 @@ export class Template extends TemplateBasis implements OriginTranslator {
 
 	/** Check whether a global offset inside current template range. */
 	intersectWith(globalStart: number, globalEnd: number): boolean {
-		return !(globalEnd < this.globalStart || globalStart > globalEnd)
+		return !(globalEnd < this.globalStart || globalStart > this.globalEnd)
 	}
 
 	/** Get node by global offset. */

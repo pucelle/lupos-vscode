@@ -60,17 +60,21 @@ export class MockTextEditor {
 
 	constructor(readonly document: MockTextDocument) {}
 
-	async edit(callback: (builder: {insert(position: Position, text: string): void, delete(range: Range): void}) => void) {
+	async edit(callback: (builder: {
+		insert(position: Position, text: string): void
+		delete(range: Range): void
+		replace(range: Range, text: string): void
+	}) => void) {
+		let replace = (range: Range, text: string) => {
+			let start = this.document.offsetAt(range.start)
+			let end = this.document.offsetAt(range.end)
+			this.document.text = this.document.text.slice(0, start) + text + this.document.text.slice(end)
+		}
+
 		callback({
-			insert: (position, text) => {
-				let offset = this.document.offsetAt(position)
-				this.document.text = this.document.text.slice(0, offset) + text + this.document.text.slice(offset)
-			},
-			delete: range => {
-				let start = this.document.offsetAt(range.start)
-				let end = this.document.offsetAt(range.end)
-				this.document.text = this.document.text.slice(0, start) + this.document.text.slice(end)
-			},
+			insert: (position, text) => replace(new Range(position, position), text),
+			delete: range => replace(range, ''),
+			replace,
 		})
 		return true
 	}

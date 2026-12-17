@@ -1,6 +1,8 @@
 import type TS from 'typescript'
 import {WorkSpaceAnalyzer} from './analyzer/analyzer'
 import {LuposCompletion} from './completion'
+import {getPaintEvents} from './paint-completion'
+import {makeQuickInfo} from './helpers/quick-info-converter'
 import {LuposQuickInfo} from './quick-info'
 import {ProjectContext, ts} from '../core'
 import {Template} from '../template-service'
@@ -57,7 +59,7 @@ export class LuposService {
 	}
 
 	/** Make sure to reload changed source files. */
-	private beFresh() {
+	private beFresh(template?: Template) {
 		let program = this.context.program
 		if (program !== this.program) {
 			this.program = program
@@ -65,7 +67,7 @@ export class LuposService {
 			this.initializeServices()
 		}
 
-		if (this.analyzedProgram === program) {
+		if (template?.tagName === 'paint' || this.analyzedProgram === program) {
 			return
 		}
 
@@ -84,7 +86,7 @@ export class LuposService {
 			return undefined
 		}
 
-		this.beFresh()
+		this.beFresh(template)
 
 		return this.completion.getCompletionInfo(part, piece, template)
 	}
@@ -100,7 +102,7 @@ export class LuposService {
 			return undefined
 		}
 
-		this.beFresh()
+		this.beFresh(template)
 
 		return this.completion.getCompletionEntryDetails(part, piece, template, name)
 	}
@@ -116,8 +118,17 @@ export class LuposService {
 			return undefined
 		}
 
+		if (template.tagName === 'paint') {
+			if (part.type === TemplatePartType.Event && piece.type === TemplatePartPieceType.Name) {
+				let event = getPaintEvents(template, part).find(item => item.name === part.mainName)
+				return makeQuickInfo(event, part, piece)
+			}
+
+			return part.type === TemplatePartType.FlowControl ? this.quickInfo.getQuickInfo(part, piece) : undefined
+		}
+
 		this.beFresh()
-		
+
 		return this.quickInfo.getQuickInfo(part, piece)
 	}
 
@@ -133,13 +144,16 @@ export class LuposService {
 			return undefined
 		}
 
-		this.beFresh()
+		this.beFresh(template)
 
-		let component = this.analyzer.getComponentByTagName(part.node.tagName!, template)
-		
-		let event = component
-			? this.analyzer.getComponentEvent(component, part.mainName!)
-			: undefined
+		let event
+		if (template.tagName === 'paint') {
+			event = getPaintEvents(template, part).find(item => item.name === part.mainName)
+		}
+		else {
+			let component = this.analyzer.getComponentByTagName(part.node.tagName!, template)
+			event = component && this.analyzer.getComponentEvent(component, part.mainName!)
+		}
 
 		if (!event) {
 			return undefined

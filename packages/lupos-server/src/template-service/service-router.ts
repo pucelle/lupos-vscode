@@ -5,6 +5,7 @@ import {LuposService} from '../lupos-service'
 import {Logger, ProjectContext} from '../core'
 import {TemplateLanguageService} from './types'
 import {Template} from './template'
+import {getPaintClosingTag} from './paint-markup'
 import {TemplateEmbeddedRegion} from './embedded-region'
 import {SharedCSSService, SharedHTMLService} from '../shared-services'
 import {DiagnosticModifier, getTemplatePartPieceAt, TemplatePartPieceType, TemplatePartType, TemplateSlotPlaceholder} from '../lupos-ts-module'
@@ -30,6 +31,15 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 	}
 
 	getCompletionsAtPosition(template: Template, temOffset: number, gloOffset: number): TS.CompletionInfo | undefined {
+		if (template.tagName === 'paint') {
+			if (template.isWithinValueRange(gloOffset)) {
+				return undefined
+			}
+
+			let info = this.luposService.getCompletionInfo(template, temOffset)
+			return info && this.filterAssignedProperties(info, template, temOffset)
+		}
+
 		let region = template.embedded.getRegionAt(temOffset)
 		let tsCompletions: TS.CompletionInfo = VS2TSTranslator.makeEmptyTSCompletion()
 
@@ -83,6 +93,10 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 	}
 
 	getCompletionEntryDetails(template: Template, temOffset: number, gloOffset: number, name: string): TS.CompletionEntryDetails | undefined {
+		if (template.tagName === 'paint') {
+			return this.luposService.getCompletionEntryDetails(template, temOffset, name)
+		}
+
 		let region = template.embedded.getRegionAt(temOffset)
 
 		if (region.languageId === 'html') {
@@ -122,6 +136,10 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 	}
 
 	getQuickInfoAtPosition(template: Template, temOffset: number, _gloOffset: number): TS.QuickInfo | undefined {
+		if (template.tagName === 'paint') {
+			return this.luposService.getQuickInfo(template, temOffset)
+		}
+
 		let region = template.embedded.getRegionAt(temOffset)
 		let hover: vscode.Hover | null = null
 		let regOffset = region.templateOffsetToLocal(temOffset)
@@ -155,8 +173,7 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 
 	/** Get a definition and template-bound source span for component events. */
 	getDefinitionAndBoundSpan(template: Template, temOffset: number, _gloOffset: number): TS.DefinitionInfoAndBoundSpan | undefined {
-		let region = template.embedded.getRegionAt(temOffset)
-		if (region.languageId !== 'html') {
+		if (template.tagName !== 'paint' && template.embedded.getRegionAt(temOffset).languageId !== 'html') {
 			return undefined
 		}
 
@@ -243,6 +260,10 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 
 	/** Note code fixes are located in global origin. */
 	getCodeFixesAtPosition(template: Template, gloStart: number, gloEnd: number, errorCodes: ReadonlyArray<number>): TS.CodeFixAction[] {
+		if (template.tagName === 'paint') {
+			return []
+		}
+
 		let region = template.embedded.getWholeTemplateRegion()
 		let regStart = region.templateOffsetToLocal(gloStart)
 		let regEnd = region.templateOffsetToLocal(gloEnd)
@@ -278,6 +299,10 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 	}
 
 	getReferencesAtPosition(template: Template, temOffset: number, _gloOffset: number): TS.ReferencedSymbol[] | undefined {
+		if (template.tagName === 'paint') {
+			return undefined
+		}
+
 		let region = template.embedded.getRegionAt(temOffset)
 		let regPosition = region.localOffsetToPosition(region.templateOffsetToLocal(temOffset))
 		let highlights: vscode.DocumentHighlight[] | undefined
@@ -298,8 +323,11 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 		return undefined
 	}
 
-	getJsxClosingTagAtPosition(template: Template, gloOffset: number): TS.JsxClosingTagInfo | undefined {
-		let temOffset = template.globalOffsetToLocal(gloOffset)
+	getJsxClosingTagAtPosition(template: Template, temOffset: number): TS.JsxClosingTagInfo | undefined {
+		if (template.tagName === 'paint') {
+			return getPaintClosingTag(template, temOffset)
+		}
+
 		let region = template.embedded.getRegionAt(temOffset)
 		let regPosition = region.localOffsetToPosition(region.templateOffsetToLocal(temOffset))
 

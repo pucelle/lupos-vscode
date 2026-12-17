@@ -237,13 +237,15 @@ export class ExportsAnalyzer {
 		return availablePaths
 	}
 
-	private makeTextChange(memberName: string, importPath: string, fromSourceFile: TS.SourceFile): TS.FileTextChanges | undefined {
+	/** Extend a named import or add a separate value import. */
+	makeTextChange(memberName: string, importPath: string, fromSourceFile: TS.SourceFile): TS.FileTextChanges | undefined {
 		let helper = this.context.helper
 		let existingImport = this.context.helper.imports.getImportFromModule(importPath, fromSourceFile)
 		let start: number
 		let insertText: string
 
 		if (existingImport
+			&& !existingImport.importClause?.isTypeOnly
 			&& existingImport.importClause?.namedBindings
 			&& ts.isNamedImports(existingImport.importClause.namedBindings)
 		) {

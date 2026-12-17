@@ -58,6 +58,34 @@ export class MirrorLanguageService {
 		return this.service
 	}
 
+	/** Look up the copied expression inside its generated lexical scope. */
+	getTemplateType(node: TS.Node) {
+		let source = node.getSourceFile()
+		let start = node.getStart(source)
+		let position = this.mapPosition(source.fileName, start, 'hover')
+		if (position === null) {
+			return undefined
+		}
+
+		let program = this.service.getProgram()
+		let file = program?.getSourceFile(source.fileName)
+		if (!program || !file) {
+			return undefined
+		}
+
+		let helper = this.context.helper
+		let inner = helper.getNodeAtOffset(file, position)
+		let end = position + node.end - start
+		for (let copy = inner; copy && copy.end <= end; copy = copy.parent) {
+			if (copy.kind === node.kind && copy.getStart(file) === position && copy.end === end) {
+				let checker = program.getTypeChecker()
+				return {checker, type: checker.getTypeAtLocation(copy)}
+			}
+		}
+
+		return undefined
+	}
+
 	/** Map a real position to a capability-compatible mirror position. */
 	mapPosition(fileName: string, position: number, capability: MirrorCapability): number | null {
 		let document = this.getDocument(fileName)
