@@ -165,14 +165,14 @@ describe('server language features', () => {
 		let source = `
 import {html, Component} from 'lupos.html'
 interface CardEvents {
-	save: string
+	save: (value: string) => void
 }
 class Card extends Component<CardEvents> {}
 const view = html\`<Card @save=\${event => event} />\`
 `
 		let {service, fileName} = createTestLanguageService(source)
 		let position = source.indexOf('@save') + 2
-		let eventDeclaration = source.indexOf('save: string')
+		let eventDeclaration = source.indexOf('save: (value: string) => void')
 		let definitions = service.getDefinitionAtPosition(fileName, position)
 		let definitionAndSpan = service.getDefinitionAndBoundSpan(fileName, position)
 

@@ -19,6 +19,17 @@ For Lupos Template Literal, this plugin provides:
 - Quick Fix for import missing
 - Renaming for Component, Property, Binding.
 
+## Bindings and events
+
+HTML, SVG and Paint templates support `:props` for writable properties and `:on` for dynamic event listeners. Both bindings are available without imports. Use `?:props` or `?:on` to supply a guard as the first expression.
+
+```ts
+html`<input :props=${{value: this.query}} @keydown.native=${this.handleKey} />`
+paint`<Rect ?:on.up=${this.enabled, 'wheel', this.zoom} @slide:translate=${this.move} />`
+```
+
+On HTML components, `@click.native` and `@click.stop` target the host element. Use `@@click` for the component event. Paint offers filters based on the event type, including `.Ctrl+` for mouse and pointer events.
+
 ## Paint templates
 
 Import `paint` from `lupos.paint`. The language service recognizes named imports, aliases and namespace access.

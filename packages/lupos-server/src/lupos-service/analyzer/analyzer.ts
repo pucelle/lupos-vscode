@@ -1,6 +1,6 @@
 import type TS from 'typescript'
-import {Logger, ProjectContext} from '../../core'
-import {Analyzer, LuposBinding, LuposComponent, LuposEvent, LUPOS_KNOWN_INTERNAL_BINDINGS, LuposProperty, TemplatePart, TemplatePartType} from '../../lupos-ts-module'
+import {Logger, ProjectContext, ts} from '../../core'
+import {Analyzer, LuposBinding, LuposComponent, LuposEvent, LUPOS_KNOWN_INTERNAL_BINDINGS, LuposProperty, requiresEventHost, TemplatePart, TemplatePartType, TemplateSlotPlaceholder} from '../../lupos-ts-module'
 import {makeStartsMatchExp} from '../utils'
 import {ExportsAnalyzer, ImportPathAndTextChange} from './exports'
 import {Template} from '../../template-service'
@@ -124,6 +124,18 @@ export class WorkSpaceAnalyzer extends Analyzer {
 		return [...properties.values()]
 	}
 	
+	/** Host listeners must bypass any component event with the same name. */
+	getTemplateEvent(part: TemplatePart, template: Template) {
+		if (!TemplateSlotPlaceholder.isComponent(part.node.tagName!)
+			|| part.namePrefix !== '@@' && requiresEventHost(part.modifiers)
+		) {
+			return undefined
+		}
+
+		let component = this.getComponentByTagName(part.node.tagName!, template)
+		return component && this.getComponentEvent(component, part.mainName!)
+	}
+
 	/** 
 	 * Get events for component, and name starts with label.
 	 * `label` can be empty, then will return all events.
@@ -157,7 +169,7 @@ export class WorkSpaceAnalyzer extends Analyzer {
 		let re = makeStartsMatchExp(label)
 
 		for (let binding of this.bindings) {
-			if (re.test(binding.name)) {
+			if (re.test(binding.name) && !(ts.getCombinedModifierFlags(binding.declaration) & ts.ModifierFlags.Abstract)) {
 				bindings.push(binding)
 			}
 		}

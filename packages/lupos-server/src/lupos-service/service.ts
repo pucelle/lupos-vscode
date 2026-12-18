@@ -2,6 +2,7 @@ import type TS from 'typescript'
 import {WorkSpaceAnalyzer} from './analyzer/analyzer'
 import {LuposCompletion} from './completion'
 import {getPaintEvents} from './paint-completion'
+import {getPaintModifiers} from './helpers/template-suggestions'
 import {makeQuickInfo} from './helpers/quick-info-converter'
 import {LuposQuickInfo} from './quick-info'
 import {ProjectContext, ts} from '../core'
@@ -124,10 +125,25 @@ export class LuposService {
 				return makeQuickInfo(event, part, piece)
 			}
 
+			if (piece.type === TemplatePartPieceType.Modifier) {
+				let modifiers = getPaintModifiers(template, part, piece)
+
+				return makeQuickInfo(modifiers.find(item => item.name === piece.name), part, piece)
+			}
+
 			return part.type === TemplatePartType.FlowControl ? this.quickInfo.getQuickInfo(part, piece) : undefined
 		}
 
 		this.beFresh()
+
+		if (part.type === TemplatePartType.Event && piece.type === TemplatePartPieceType.Name) {
+			let event = this.analyzer.getTemplateEvent(part, template)
+			if (event) {
+				let type = template.helper.types.typeOf(event.nameNode)
+				let detail = template.context.typeChecker.typeToString(type)
+				return makeQuickInfo({...event, detail}, part, piece)
+			}
+		}
 
 		return this.quickInfo.getQuickInfo(part, piece)
 	}
@@ -151,11 +167,10 @@ export class LuposService {
 			event = getPaintEvents(template, part).find(item => item.name === part.mainName)
 		}
 		else {
-			let component = this.analyzer.getComponentByTagName(part.node.tagName!, template)
-			event = component && this.analyzer.getComponentEvent(component, part.mainName!)
+			event = this.analyzer.getTemplateEvent(part, template)
 		}
 
-		if (!event) {
+		if (!event?.nameNode) {
 			return undefined
 		}
 

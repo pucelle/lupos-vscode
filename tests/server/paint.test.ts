@@ -5,14 +5,46 @@ import {createTestLanguageService, diagnosticMessages} from './language-service'
 /** Small paint API with the generic event and element hierarchy used by the compiler. */
 const PAINT_TYPES = `
 declare module 'lupos.paint' {
-	export function paint(strings: TemplateStringsArray, ...values: unknown[]): PaintTemplateResult
-	export class PaintTemplateResult { private template: true }
-	export type PaintResolvedContent = string | number | PaintTemplateResult | null
-	export type PaintContent = PaintResolvedContent | Promise<PaintResolvedContent>
+	import {Binding, CompiledTemplateResult, Part, PropsBindingBase} from 'lupos'
+
+	export function paint(strings: TemplateStringsArray, ...values: unknown[]): PaintCompiledTemplateResult
+	export class PaintTemplateMaker { private template: true }
+	export type PaintCompiledTemplateResult = CompiledTemplateResult<PaintTemplateMaker>
+	export type PaintPrimitiveRenderResult = PaintCompiledTemplateResult | PaintElement
+		| string | number | boolean | null | undefined | readonly PaintRenderResult[]
+	export type PaintRenderResult = PaintPrimitiveRenderResult | Promise<PaintPrimitiveRenderResult>
+	export interface PaintBinding<T> extends Binding<[T, ...any[]]>, Partial<Part> {
+		update(value: T, ...rest: any[]): void
+	}
 	export class EventFirer<E> {
 		on<K extends keyof E>(name: K, handler: E[K], scope?: unknown): void
 	}
-	export abstract class PaintElement<E = any> extends EventFirer<E> {
+	interface Gestures {
+		'slide:translate': (event: TouchEvent, moves: {x: number, y: number}) => void
+	}
+	type PaintGestures = {
+		[K in keyof Gestures]: Gestures[K] extends (event: TouchEvent, ...args: infer A) => void
+			? (event: TouchEvent, ...args: A) => void : never
+	}
+	type PaintEvents<E> = E & PaintGestures & {
+		click: (event: MouseEvent) => void
+		wheel: (event: WheelEvent) => void
+	}
+	export class PaintPropsBinding<T> extends PropsBindingBase<T> {
+		constructor(element: T, context: unknown)
+	}
+	export class PaintRefBinding {
+		constructor(element: PaintElement, context: unknown)
+	}
+	export class PaintOnBinding<T extends PaintElement> {
+		constructor(element: T, context: unknown, modifiers?: string[])
+		update<K extends keyof PaintEvents<{}>>(name: K, handler: PaintEvents<{}>[K], options?: object, modifiers?: string[]): void
+	}
+	export class PaintTransitionBinding<T extends PaintElement> {
+		constructor(element: T, context: unknown, modifiers?: string[])
+		update(transition: unknown): void
+	}
+	export abstract class PaintElement<E = any> extends EventFirer<PaintEvents<E>> {
 		private element: true
 		width: number
 		readonly bounds: number
@@ -80,6 +112,53 @@ describe('paint language service', () => {
 		expect(complete('<lu:').map(entry => entry.name)).toContain('lu:await')
 	})
 
+	it('completes built-in bindings, conditional props and transition groups without imports', () => {
+		let source = `import {paint, Rect} from 'lupos.paint'
+			paint\`<Rect ?:props=\${true, {width: 10}} :ref.binding=\${value => value?.update({})}
+				:transition.global.enter=\${null} />\``
+		let {messages, complete, update} = setup(source)
+		expect(messages()).toEqual([])
+		expect(complete('?:p').map(item => item.name)).toEqual(['props'])
+		expect(complete('?:p')[0].hasAction).toBeFalsy()
+		expect(complete(':ref.b').map(item => item.name)).toEqual(['binding'])
+
+		update(source.replace('global.enter', 'global.'))
+		expect(complete('global.').map(item => item.name)).toEqual(['enter', 'leave'])
+
+		update(source.replace(':ref.binding', ':'))
+		expect(complete('}} :').map(item => item.name).sort()).toEqual(['on', 'ref', 'transition'])
+
+		update(source.replace('width: 10', "width: 'bad'"))
+		expect(messages()).toEqual([expect.stringContaining("Type 'string' is not assignable to type 'number'")])
+
+		update(source.replace('?:props', ':props').replace('true, ', '').replace(':ref.binding', '?:props'))
+		expect(messages().join()).toContain('Use one :props')
+	})
+
+	it('uses the shared modifier rules for mapped gestures, mouse, wheel and custom listeners', () => {
+		let source = `import {paint, PaintComponent} from 'lupos.paint'
+			class Card extends PaintComponent<{pick: () => void}> {}
+			paint\`<Card @slide:translate.once=\${(e, moves) => moves.x} @click.Ctrl+Shift+.left=\${e => e.clientX}
+				?:on.up=\${true, 'wheel', e => e.deltaY} @pick.once=\${() => {}} />\``
+		let {messages, complete, update, service, fileName} = setup(source)
+		expect(messages()).toEqual([])
+		expect(complete('@sl').map(item => item.name)).toContain('slide:translate')
+		let hover = service.getQuickInfoAtPosition(fileName, source.indexOf('@slide') + 2)
+		expect(hover?.displayParts?.[0].text).toContain('moves')
+		let definition = service.getDefinitionAtPosition(fileName, source.indexOf('@slide') + 2)?.[0]
+		expect(definition?.textSpan.start).toBe(PAINT_TYPES.indexOf("'slide:translate'"))
+
+		update(source.replace('.left', '.').replace('on.up', 'on.up.').replace('pick.once', 'pick.'))
+		let mouse = complete('Ctrl+Shift+.').map(item => item.name)
+		expect(mouse).toContain('left')
+		expect(mouse).not.toContain('Alt+')
+		expect(complete('on.up.').map(item => item.name).sort()).toEqual(['once', 'prevent', 'self', 'stop'])
+		expect(complete('pick.').map(item => item.name)).toEqual(['once'])
+
+		update(source.replace('on.up', 'on.up.down'))
+		expect(messages()).toEqual([expect.stringContaining("conflicting paint event modifier 'down'")])
+	})
+
 	it('uses instantiated event maps and infers dynamic constructors inside loops', () => {
 		let source = `
 			import {paint, Rect, PaintComponent} from 'lupos.paint'
@@ -134,9 +213,9 @@ describe('paint language service', () => {
 
 	it('reports each invalid input once, plus constructor, binding and structural errors', () => {
 		let source = `
-			import {paint, Rect} from 'lupos.paint'
+			import {paint, Rect, type PaintBinding} from 'lupos.paint'
 			class NeedsArg extends Rect { constructor(value: number) { super() } }
-			class resize { update(n: number) {} }
+			class resize implements PaintBinding<number> { update(n: number) {} }
 			let view = paint\`<NeedsArg /><Rect .missing=\${1} .width=\${'bad'} :resize=\${false} @unknown=\${() => {}} />
 				<lu:else></lu:else><Rect>child</Rect>\`
 		`
@@ -207,6 +286,22 @@ describe('paint language service', () => {
 		update(source.replace('slot="title"', 'slot=""').replace('lu:await', 'lu:portal'))
 		expect(messages().join()).toContain('nonempty static name')
 		expect(messages().join()).toContain('Unsupported paint control')
+	})
+
+	it('checks paint content, cache and await against the current render types', () => {
+		let source = `import {paint, Rect} from 'lupos.paint'
+			let view = paint\`
+				\${[true, new Rect(), Promise.resolve('text')]}
+				<lu:cache>\${42}</lu:cache>
+				<lu:await \${Promise.resolve(() => 1)}>waiting</lu:await>
+				\${() => 2}
+			\``
+		let {messages} = setup(source)
+		let errors = messages()
+		expect(errors).toHaveLength(3)
+		for (let type of ['CompiledTemplateResult', 'PaintPrimitiveRenderResult', 'PaintRenderResult']) {
+			expect(errors.some(error => error.includes(type)), errors.join('\n')).toBe(true)
+		}
 	})
 
 	it('refreshes a consumer after a property change in another file', () => {

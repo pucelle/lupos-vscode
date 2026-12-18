@@ -1,7 +1,7 @@
 import * as TS from 'typescript'
 import {CompletionItem} from '../../complete-data'
 import {getScriptElementKind} from './kind'
-import {TemplatePart, TemplatePartPiece} from '../../lupos-ts-module'
+import {TemplatePart, TemplatePartPiece, TemplatePartPieceType} from '../../lupos-ts-module'
 import {ImportPathAndTextChange} from '../analyzer'
 
 
@@ -12,7 +12,8 @@ export function makeCompletionInfo(
 ): TS.CompletionInfo {
 	let entries: TS.CompletionEntry[] = items.map(item => {
 		let kind = getScriptElementKind(item, part, piece)
-		let start = item.start ?? piece.start + (part.namePrefix?.length ?? 0)
+		let prefixLength = piece.type === TemplatePartPieceType.Name ? part.namePrefix?.length ?? 0 : 0
+		let start = item.start ?? piece.start + prefixLength
 		let end = item.end ?? piece.end
 
 		let replacementSpan: TS.TextSpan = {

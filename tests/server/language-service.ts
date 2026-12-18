@@ -1,21 +1,54 @@
 import ts from 'typescript'
 import pluginFactory from '../../packages/lupos-server/src/index'
 
-const LuposTypes = `
+
+/** Shared contracts and the HTML runtime exposed to virtual consumer projects. */
+const LUPOS_TYPES = `
+declare module 'lupos' {
+	export interface Binding<A extends any[] = any[]> {
+		update?(...values: A): void
+	}
+	export interface Part {
+		afterConnectCallback(param: number): void
+		beforeDisconnectCallback(param: number): Promise<void> | void
+	}
+	export class PropsBindingBase<T> {
+		update(properties: Partial<T> | null | undefined): void
+	}
+	export class CompiledTemplateResult<M> {
+		readonly maker: M
+		readonly values: readonly unknown[]
+		readonly context: unknown
+	}
+}
+
 declare module 'lupos.html' {
+	import {Binding, Part, PropsBindingBase} from 'lupos'
+
 	export function html(strings: TemplateStringsArray, ...values: unknown[]): unknown
 	export function svg(strings: TemplateStringsArray, ...values: unknown[]): unknown
 	export function css(strings: TemplateStringsArray, ...values: unknown[]): unknown
-	export class EventFirer<Events = {}> {}
+	export class EventFirer<Events = {}> {
+		on<K extends keyof Events>(name: K, handler: Events[K], context?: unknown): void
+	}
 	export class Component<Events = {}> extends EventFirer<Events> {
 		el: HTMLElement
-		on<K extends keyof Events>(name: K, handler: (event: Events[K]) => void, context?: unknown): void
 	}
-	export interface Binding {}
-	export type EventHandlerMixed = (event: Event) => void
-	export class on {
+	export class PropsBinding<T> extends PropsBindingBase<T> {
+		constructor(element: T)
+	}
+	interface GestureEvents {
+		tap: (event: TouchEvent) => void
+		'slide:translate': (event: TouchEvent, moves: {x: number, y: number}) => void
+	}
+	type EventTypeMixed = keyof GlobalEventHandlersEventMap | keyof GestureEvents
+	type EventHandlerMixed<K> = K extends keyof GestureEvents ? GestureEvents[K]
+		: K extends keyof GlobalEventHandlersEventMap ? (event: GlobalEventHandlersEventMap[K]) => void : never
+	export class OnBinding implements Binding, Part {
 		constructor(element: Element, context: unknown)
-		update(name: string, handler: EventHandlerMixed | null): void
+		update<K extends EventTypeMixed>(name: K, handler: EventHandlerMixed<K> | null, options?: object, modifiers?: string[]): void
+		afterConnectCallback(): void
+		beforeDisconnectCallback(): void
 	}
 }
 `
@@ -33,7 +66,7 @@ export function createTestLanguageService(text: string, extraFiles: Record<strin
 	let typesFileName = 'C:/project/lupos-html.d.ts'
 	let files = new Map([
 		[fileName, {text, version: 0}],
-		[typesFileName, {text: LuposTypes, version: 0}],
+		[typesFileName, {text: LUPOS_TYPES, version: 0}],
 		...Object.entries(extraFiles).map(([name, fileText]) => [name, {text: fileText, version: 0}] as const),
 	])
 	let options: ts.CompilerOptions = {

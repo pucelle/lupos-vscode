@@ -182,8 +182,9 @@ describe('server mirror language service', {timeout: 15_000}, () => {
 	})
 
 	it('reports binding update argument diagnostics', () => {
-		let source = `import {html, Binding} from 'lupos.html'
-			class Show implements Binding { update(visible: boolean) {} }
+		let source = `import {html} from 'lupos.html'
+			import type {Binding} from 'lupos'
+			class Show implements Binding<[boolean]> { update(visible: boolean) {} }
 			const view = html\`<div :Show=\${"wrong"} />\``
 
 		let {service, fileName} = createTestLanguageService(source)
@@ -195,13 +196,14 @@ describe('server mirror language service', {timeout: 15_000}, () => {
 
 	it('reports component event handler diagnostics', () => {
 		let source = `import {html, Component} from 'lupos.html'
-			class Card extends Component<{save: number}> {}
+			interface CardEvents {save: (id: number) => void}
+			class Card extends Component<CardEvents> {}
 			const view = html\`<Card @save=\${(event: string) => event} />\``
 
 		let {service, fileName} = createTestLanguageService(source)
 		let messages = diagnosticMessages(service.getSemanticDiagnostics(fileName))
 
-		expect(messages.some(message => message.includes('(event: string)') && message.includes('EventHandlerMixed')), messages.join('\n'))
+		expect(messages.some(message => message.includes('(event: string)') && message.includes('number')), messages.join('\n'))
 			.toBe(true)
 	})
 

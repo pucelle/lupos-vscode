@@ -46,6 +46,15 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 		if (region.languageId === 'html') {
 			let luposCompletions = this.luposService.getCompletionInfo(template, temOffset)
 			if (luposCompletions) {
+				let part = template.getPartAt(temOffset)
+
+				// HTML attribute names are unrelated to a Lupos event or binding.
+				if (part && (part.type === TemplatePartType.Event || part.type === TemplatePartType.Binding)
+					&& getTemplatePartPieceAt(part, temOffset)?.type !== TemplatePartPieceType.AttrValue
+				) {
+					return luposCompletions
+				}
+
 				tsCompletions.entries.push(...luposCompletions.entries)
 			}
 		}

@@ -1,7 +1,12 @@
 import type TS from 'typescript'
-import {TemplatePart, TemplatePartType, TemplateSlotPlaceholder, TemplatePartPiece, TemplatePartPieceType, LUPOS_FLOW_CONTROL_TAGS, LUPOS_BINDING_MODIFIERS, LUPOS_SIMULATED_EVENTS, LUPOS_DOM_EVENT_MODIFIERS, LUPOS_DOM_EVENT_CATEGORIES, LUPOS_COMPONENT_ATTRIBUTES, getBindingModifierCompletionItems, findCompletionDataItem, filterCompletionDataItems} from '../lupos-ts-module'
+import {
+	TemplatePart, TemplatePartType, TemplateSlotPlaceholder, TemplatePartPiece, TemplatePartPieceType,
+	LUPOS_FLOW_CONTROL_TAGS, LUPOS_BINDING_MODIFIERS, LUPOS_GESTURE_EVENTS, LUPOS_KNOWN_INTERNAL_BINDINGS,
+	LUPOS_COMPONENT_ATTRIBUTES, requiresEventHost, getBindingModifierCompletionItems, filterCompletionDataItems,
+} from '../lupos-ts-module'
 import {ProjectContext, ts} from '../core'
 import {WorkSpaceAnalyzer} from './analyzer'
+import {completeModifiers, getHTMLEventModifiers, getInternalBindings} from './helpers/template-suggestions'
 import {PaintCompletion} from './paint-completion'
 import {DOMStyleProperties, DOMElementEvents, filterBooleanAttributeCompletionItems, filterDOMElementCompletionItems, CompletionItem, assignCompletionItems} from '../complete-data'
 import {Template} from '../template-service'
@@ -210,10 +215,16 @@ export class LuposCompletion {
 
 		// `:name|`, complete binding name.
 		if (piece.type === TemplatePartPieceType.Name) {
-			let bindingItems = this.analyzer.getBindingsForCompletion(mainName)
+			let internal = filterCompletionDataItems(getInternalBindings(part, false), mainName)
+			let custom = this.analyzer.getBindingsForCompletion(mainName).filter(item => {
+				if (Object.hasOwn(LUPOS_KNOWN_INTERNAL_BINDINGS, item.name)) {
+					return false
+				}
 
-			// `:|` - complete from here
-			items.push(...bindingItems)
+				return part.namePrefix !== '?:' || template.helper.class.isImplementedOf(item.declaration, 'Part', 'lupos')
+			})
+
+			items.push(...internal, ...custom)
 		}
 
 		// `:ref.|`, complete modifiers.
@@ -274,7 +285,8 @@ export class LuposCompletion {
 			}
 
 			// Make normal modifier items.
-			let modifierItems = getBindingModifierCompletionItems(mainName, modifiers, availableModifiers)
+			let existing = modifiers.filter((_, index) => index !== modifierIndex)
+			let modifierItems = getBindingModifierCompletionItems(mainName, existing, availableModifiers)
 			let filtered = filterCompletionDataItems(modifierItems, modifierValue)
 			items.push(...filtered)
 		}
@@ -337,41 +349,33 @@ export class LuposCompletion {
 		let tagName = part.node.tagName!
 		let items: CompletionItem[] = []
 		let isComponent = TemplateSlotPlaceholder.isComponent(tagName)
-		let component = isComponent ? this.analyzer.getComponentByTagName(tagName, template) : null
-		let domEvents = part.namePrefix === '@' ? filterCompletionDataItems(DOMElementEvents, mainName) : []
-		let fullyMatchedDomEvent = findCompletionDataItem(domEvents, mainName)
-		let domItems = assignCompletionItems(domEvents, {kind: ts.ScriptElementKind.enumElement})
+		let emitter = part.namePrefix === '@@'
+		let component = isComponent && (emitter || !requiresEventHost(modifiers))
+			? this.analyzer.getComponentByTagName(tagName, template)
+			: null
 
 		// `@cli|`, complete event name.
 		if (piece.type === TemplatePartPieceType.Name) {
-			let comEvents = component ? this.analyzer.getComponentEventsForCompletion(component!, mainName) : []
+			let domEvents = emitter ? [] : filterCompletionDataItems(DOMElementEvents, mainName)
+			let domItems = assignCompletionItems(domEvents, {kind: ts.ScriptElementKind.enumElement})
+			let comEvents = component ? this.analyzer.getComponentEventsForCompletion(component, mainName) : []
 			let comItems = assignCompletionItems(comEvents, {order: -1})
 
-			let simEvents = part.namePrefix === '@' ? filterCompletionDataItems(LUPOS_SIMULATED_EVENTS, mainName) : []
-			let simItems = assignCompletionItems(simEvents, {order: 1, kind: ts.ScriptElementKind.enumMemberElement})
+			let gestureEvents = emitter || modifiers.includes('native') ? [] : filterCompletionDataItems(LUPOS_GESTURE_EVENTS, mainName)
+			let gestureItems = assignCompletionItems(gestureEvents, {order: 1, kind: ts.ScriptElementKind.enumMemberElement})
 
-			let eventItems = [...comItems, ...domItems, ...simItems]
+			let eventItems = [...comItems, ...domItems, ...gestureItems]
 
 			items.push(...eventItems)
 		}
 
 		// `@click.`, complete modifiers.
-		else if (piece.type === TemplatePartPieceType.Modifier && fullyMatchedDomEvent) {
-			let modifierIndex = piece.modifierIndex!
-			let modifierValue = modifiers[modifierIndex]
-
-			// `.passive`, `.stop`, ...
-			let globalItems = filterCompletionDataItems(LUPOS_DOM_EVENT_MODIFIERS.global, modifierValue)
-			globalItems = globalItems.filter(item => !modifiers.includes(item.name))
-			items.push(...globalItems)
-
-			// `@keydown.enter`, `@click.left`.
-			// Not provide control keys completion.
-			if (LUPOS_DOM_EVENT_CATEGORIES[mainName]) {
-				let category = LUPOS_DOM_EVENT_CATEGORIES[mainName]
-				let categoryItems = filterCompletionDataItems(LUPOS_DOM_EVENT_MODIFIERS[category], modifierValue)
-				items.push(...categoryItems)
+		else if (piece.type === TemplatePartPieceType.Modifier) {
+			let available = getHTMLEventModifiers(mainName, emitter)
+			if (component && this.analyzer.getComponentEvent(component, mainName)) {
+				available = available.filter(item => requiresEventHost([item.name]))
 			}
+			items.push(...completeModifiers(available, part, piece))
 		}
 
 		return items

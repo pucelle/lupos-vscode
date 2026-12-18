@@ -50,7 +50,8 @@ describe('server template rename', () => {
 	})
 
 	it('renames bindings when started from the declaration', () => {
-		let source = `import {html, Binding} from 'lupos.html'
+		let source = `import {html} from 'lupos.html'
+			import type {Binding} from 'lupos'
 			class Show implements Binding {}
 			const view = html\`<div :Show />\``
 		let {service, fileName} = createTestLanguageService(source)
@@ -104,7 +105,8 @@ describe('server template rename', () => {
 	})
 
 	it('renames a binding declaration and template binding name', () => {
-		let source = `import {html, Binding} from 'lupos.html'
+		let source = `import {html} from 'lupos.html'
+			import type {Binding} from 'lupos'
 			class Show implements Binding {}
 			const view = html\`<div :Show />\``
 		let {service, fileName} = createTestLanguageService(source)

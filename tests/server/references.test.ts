@@ -64,7 +64,8 @@ describe('server template references from declarations', () => {
 	})
 
 	it('includes binding names', () => {
-		let source = `import {html, Binding} from 'lupos.html'
+		let source = `import {html} from 'lupos.html'
+			import type {Binding} from 'lupos'
 			class Show implements Binding {}
 			const view = html\`<div :Show />\``
 		let {service, fileName} = createTestLanguageService(source)
@@ -115,7 +116,8 @@ describe('server semantic references from templates', () => {
 	})
 
 	it('finds the binding declaration and all binding usages', () => {
-		let source = `import {html, Binding} from 'lupos.html'
+		let source = `import {html} from 'lupos.html'
+			import type {Binding} from 'lupos'
 			class Show implements Binding {}
 			const first = html\`<div :Show />\`
 			const second = html\`<span :Show />\``

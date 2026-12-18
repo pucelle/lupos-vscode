@@ -1,13 +1,13 @@
 {
 	"scopeName": "inline.lupos.attribute",
-	"injectionSelector": "L:source.ts meta.embedded.block.html meta.tag -string.quoted",
+	"injectionSelector": "L:source.ts meta.embedded.block.html meta.tag -string.quoted, L:source.ts meta.embedded.block.svg meta.tag -string.quoted",
 	"patterns": [
 		{
 			"include": "source.ts#template-substitution-element"
 		},
 		{
-			"name": "meta.attribute.lupos.binding.$0",
-			"begin": "(?<=\\s)(\\??:)(\\w+)([\\w.:$-]*)",
+			"name": "meta.attribute.lupos.binding.$2",
+			"begin": "(?:\\s+|(?<=\\s))(\\??:)([$\\w]+)([\\w.:+$-]*)",
 			"beginCaptures": {
 				"1": {
 					"name": "entity.other.attribute-name.html"
@@ -27,8 +27,8 @@
 			]
 		},
 		{
-			"name": "meta.attribute.lupos.event.$0",
-			"begin": "(?<=\\s)(@)(\\w+)([\\w.:$-]*)",
+			"name": "meta.attribute.lupos.event.$2",
+			"begin": "(?:\\s+|(?<=\\s))(@@?)([\\w-]+(?::[\\w-]+)?)((?:\\.[\\w+$-]*)*)",
 			"beginCaptures": {
 				"1": {
 					"name": "entity.other.attribute-name.html"
@@ -48,8 +48,8 @@
 			]
 		},
 		{
-			"name": "meta.attribute.lupos.property.$0",
-			"begin": "(?<=\\s)(\\.)(\\w+)",
+			"name": "meta.attribute.lupos.property.$2",
+			"begin": "(?:\\s+|(?<=\\s))(\\.)([$\\w]+)",
 			"beginCaptures": {
 				"1": {
 					"name": "entity.other.attribute-name.html"

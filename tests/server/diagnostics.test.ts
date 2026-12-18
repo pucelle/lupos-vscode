@@ -3,6 +3,92 @@ import ts from 'typescript'
 import {createTestLanguageService, diagnosticMessages} from './language-service'
 
 describe('server semantic diagnostics', () => {
+	it('resolves shared bindings in HTML and SVG and requires Part for conditional use', () => {
+		let source = `import {html, svg} from 'lupos.html'
+			import type {Binding, Part} from 'lupos'
+			class Show implements Binding<[boolean]>, Part {
+				update(visible: boolean) {}
+				afterConnectCallback() {}
+				beforeDisconnectCallback() {}
+			}
+			let view = html\`<div ?:Show=\${true, false} :on=\${'click', () => {}} />\`
+			let icon = svg\`<path :Show=\${true} />\``
+		let {service, fileName, update} = createTestLanguageService(source)
+		expect(diagnosticMessages(service.getSemanticDiagnostics(fileName))).toEqual([])
+
+		let position = source.indexOf('?:Show') + 4
+		let entries = service.getCompletionsAtPosition(fileName, position, {})?.entries
+		expect(entries?.map(entry => entry.name)).toContain('Show')
+		let definitions = service.getDefinitionAtPosition(fileName, position)
+		expect(definitions?.map(item => item.textSpan.start)).toContain(source.indexOf('Show implements'))
+
+		update(source.replace('Binding<[boolean]>, Part', 'Binding<[boolean]>'))
+		expect(diagnosticMessages(service.getSemanticDiagnostics(fileName))).toEqual([
+			"Binding class 'Show' must implement 'Part' to work with partial identifier '?:'.",
+		])
+	})
+
+	it('checks built-in property bags and dynamic handlers without binding imports', () => {
+		let source = `import {html, svg, Component} from 'lupos.html'
+			class Card extends Component { count = 0 }
+			html\`<Card :props=\${{count: 2}} />
+				<input ?:props=\${true, {value: 'hi'}} ?:on=\${true, 'click', e => e.clientX} />\`
+			svg\`<path :props=\${{id: 'icon'}} />\``
+		let {service, fileName, update} = createTestLanguageService(source)
+		expect(diagnosticMessages(service.getSemanticDiagnostics(fileName))).toEqual([])
+
+		let position = source.indexOf('?:props') + 3
+		let items = service.getCompletionsAtPosition(fileName, position, {})?.entries
+		expect(items?.map(item => item.name)).toEqual(['props'])
+		expect(items?.[0].hasAction).toBeFalsy()
+
+		update(source.replace('count: 2', "count: '2'"))
+		expect(diagnosticMessages(service.getSemanticDiagnostics(fileName))).toEqual([
+			expect.stringContaining("Type 'string' is not assignable to type 'number'"),
+		])
+
+		update(source.replace('<Card ', '<Card ?:props=${true, {}} '))
+		expect(diagnosticMessages(service.getSemanticDiagnostics(fileName))).toEqual([
+			expect.stringContaining('Use one :props'),
+		])
+	})
+
+	it('routes native and stopped events to the host and keeps @@ on the component', () => {
+		let source = `import {html, Component} from 'lupos.html'
+			interface CardEvents { click: (id: number) => void }
+			class Card extends Component<CardEvents> {}
+			html\`<Card @click.native=\${e => e.clientX} @click.stop=\${e => e.clientY}
+				@@click=\${id => id.toFixed()} @slide:translate.once=\${(e, moves) => moves.x} />\``
+		let {service, fileName, update} = createTestLanguageService(source)
+		expect(diagnosticMessages(service.getSemanticDiagnostics(fileName))).toEqual([])
+
+		for (let marker of ['@click.native', '@click.stop', '@@click']) {
+			let definitions = service.getDefinitionAtPosition(fileName, source.indexOf(marker) + 3)
+			let declared = definitions?.some(item => item.textSpan.start === source.indexOf('click:'))
+			expect(!!declared, marker).toBe(marker === '@@click')
+		}
+
+		let componentHover = service.getQuickInfoAtPosition(fileName, source.indexOf('@@click') + 3)
+		expect(componentHover?.displayParts?.[0].text).toContain('id: number')
+
+		let position = source.indexOf('native')
+		let hover = service.getQuickInfoAtPosition(fileName, position + 2)
+		expect(hover?.documentation?.[0].text).toContain('DOM element')
+
+		let entries = service.getCompletionsAtPosition(fileName, position + 1, {})?.entries
+		expect(entries?.find(item => item.name === 'native')?.replacementSpan).toEqual({start: position, length: 6})
+
+		update(source.replace('translate.once', 'translate.'))
+		position = source.indexOf('once')
+		entries = service.getCompletionsAtPosition(fileName, position, {})?.entries
+		expect(entries?.map(item => item.name).sort()).toEqual(['once', 'prevent', 'self', 'stop'])
+
+		update(source.replace('@@click', '@@click.native'))
+		expect(diagnosticMessages(service.getSemanticDiagnostics(fileName))).toEqual([
+			expect.stringContaining('requires a DOM event'),
+		])
+	})
+
 	it('reports one diagnostic for one missing component', () => {
 		let source = `import {html} from 'lupos.html'\nconst view = html\`<Missing></Missing>\``
 		let {service, fileName} = createTestLanguageService(source)

@@ -1,6 +1,10 @@
 import type TS from 'typescript'
 import {DOMBooleanAttributes, DOMElementEvents, DOMStyleProperties, CompletionItem} from '../complete-data'
-import {TemplatePart, TemplatePartPiece, TemplatePartPieceType, isSimulatedEventName, TemplatePartType, TemplateSlotPlaceholder, LUPOS_BINDING_MODIFIERS, LUPOS_COMPONENT_ATTRIBUTES, LUPOS_DOM_EVENT_MODIFIERS, LUPOS_DOM_EVENT_CATEGORIES, LUPOS_SIMULATED_EVENTS, LUPOS_FLOW_CONTROL_TAGS,} from '../lupos-ts-module'
+import {
+	TemplatePart, TemplatePartPiece, TemplatePartPieceType, isGestureEventName, TemplatePartType, TemplateSlotPlaceholder,
+	LUPOS_BINDING_MODIFIERS, LUPOS_COMPONENT_ATTRIBUTES, LUPOS_GESTURE_EVENTS, LUPOS_FLOW_CONTROL_TAGS,
+} from '../lupos-ts-module'
+import {getHTMLEventModifiers} from './helpers/template-suggestions'
 import {makeQuickInfo} from './helpers/quick-info-converter'
 
 
@@ -86,12 +90,14 @@ export class LuposQuickInfo {
 
 	private getEventQuickInfo(part: TemplatePart, piece: TemplatePartPiece) {
 		let mainName = part.mainName!
-		let isSimulatedEvent = isSimulatedEventName(mainName)
+		if (part.namePrefix === '@@') {
+			return undefined
+		}
 
 		// `@cli|`, find quick info of event name.
 		if (piece.type === TemplatePartPieceType.Name) {
-			if (isSimulatedEvent) {
-				return findQuickInfoItem(LUPOS_SIMULATED_EVENTS, mainName)
+			if (isGestureEventName(mainName)) {
+				return findQuickInfoItem(LUPOS_GESTURE_EVENTS, mainName)
 			}
 			else {
 				return findQuickInfoItem(DOMElementEvents, mainName)
@@ -100,17 +106,8 @@ export class LuposQuickInfo {
 
 		// `@click.`, find quick info of modifiers.
 		else if (piece.type === TemplatePartPieceType.Modifier) {
-
-			// `@keydown.Enter`, `@click.left`.
-			if (LUPOS_DOM_EVENT_CATEGORIES[mainName]) {
-				let category = LUPOS_DOM_EVENT_CATEGORIES[mainName]
-				return findQuickInfoItem(LUPOS_DOM_EVENT_MODIFIERS[category], piece.name)
-			}
-
-			// `@click.prevent`.
-			else {
-				return findQuickInfoItem(LUPOS_DOM_EVENT_MODIFIERS.global, piece.name)
-			}
+			let modifiers = getHTMLEventModifiers(mainName)
+			return findQuickInfoItem(modifiers, piece.name)
 		}
 
 		return undefined

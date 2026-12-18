@@ -2,10 +2,11 @@ import type TS from 'typescript'
 import {ts} from '../core'
 import {CompletionItem} from '../complete-data'
 import {
-	analyzeLuposComponentEvents, getPaintElementInfo, LUPOS_FLOW_CONTROL_TAGS, LuposEvent, rendersPaintContent,
+	analyzeLuposComponentEvents, getPaintElementInfo, LUPOS_FLOW_CONTROL_TAGS, LUPOS_GESTURE_EVENTS, rendersPaintContent,
 	TemplatePart, TemplatePartPiece, TemplatePartPieceType, TemplatePartType,
 } from '../lupos-ts-module'
 import type {Template} from '../template-service'
+import {completeModifiers, getInternalBindings, getPaintModifiers} from './helpers/template-suggestions'
 import type {WorkSpaceAnalyzer} from './analyzer'
 
 
@@ -50,7 +51,7 @@ export class PaintCompletion {
 		}
 		else if (piece.type === TemplatePartPieceType.Name) {
 			if (part.type === TemplatePartType.Binding) {
-				items = this.getConstructors(template, prefix, part)
+				items.push(...getInternalBindings(part, true), ...this.getConstructors(template, prefix, part))
 			}
 			else if (part.type === TemplatePartType.Event) {
 				items = getPaintEvents(template, part)
@@ -73,6 +74,11 @@ export class PaintCompletion {
 					items.push({name: 'slot', description: 'Project into a named slot.'})
 				}
 			}
+		}
+		else if (piece.type === TemplatePartPieceType.Modifier) {
+			let modifiers = getPaintModifiers(template, part, piece)
+
+			return completeModifiers(modifiers, part, piece)
 		}
 
 		return items.filter(item => item.name.toLowerCase().startsWith(prefix.toLowerCase()))
@@ -277,7 +283,7 @@ function getElementTypes(template: Template, part: TemplatePart) {
 /** The instantiated EventFirer.on handler E[K] also exposes inline and inherited event maps. */
 export function getPaintEvents(template: Template, part: TemplatePart) {
 	let {checker, types, declarations} = getElementTypes(template, part)
-	let events: (LuposEvent & {detail?: string})[] = []
+	let events: (CompletionItem & {nameNode?: TS.Node})[] = []
 
 	for (let type of types) {
 		let on = type.getProperty('on')
@@ -289,19 +295,34 @@ export function getPaintEvents(template: Template, part: TemplatePart) {
 		}
 
 		for (let symbol of (input as TS.IndexedAccessType).objectType.getProperties()) {
-			let declaration = symbol.valueDeclaration
-			if (declaration && (ts.isPropertySignature(declaration) || ts.isMethodSignature(declaration))) {
-				events.push({
-					name: symbol.name,
-					nameNode: declaration.name,
-					declaration,
-					description: ts.displayPartsToString(symbol.getDocumentationComment(checker)),
-					detail: checker.typeToString(checker.getTypeOfSymbol(symbol)),
-					sourceFile: declaration.getSourceFile(),
-				})
-			}
+			let handler = checker.getTypeOfSymbol(symbol)
+			let declaration = symbol.valueDeclaration ?? getMappedEventDeclaration(checker, symbol.name, handler)
+			let nameNode = declaration && (ts.isPropertySignature(declaration) || ts.isMethodSignature(declaration))
+				? declaration.name
+				: undefined
+
+			// Mapped gesture event types expose the handler without a property declaration.
+			let description = ts.displayPartsToString(symbol.getDocumentationComment(checker))
+			events.push({
+				name: symbol.name,
+				nameNode,
+				description: description || LUPOS_GESTURE_EVENTS.find(item => item.name === symbol.name)?.description || '',
+				detail: checker.typeToString(handler),
+			})
 		}
 	}
 
 	return events.length ? events : declarations.flatMap(node => analyzeLuposComponentEvents(node, template.helper))
+}
+
+
+/** Trace EventsFor<E> through its Events[K] conditional to the original gesture declaration. */
+function getMappedEventDeclaration(checker: TS.TypeChecker, name: string, handler: TS.Type) {
+	let conditional = handler.getCallSignatures()[0]?.getDeclaration()?.parent
+	if (conditional && ts.isConditionalTypeNode(conditional) && ts.isIndexedAccessTypeNode(conditional.checkType)) {
+		let events = checker.getTypeFromTypeNode(conditional.checkType.objectType)
+		return events.getProperty(name)?.valueDeclaration
+	}
+
+	return undefined
 }
