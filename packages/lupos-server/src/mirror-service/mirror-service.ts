@@ -244,6 +244,11 @@ export class MirrorService {
 		return this.mapper.mapCodeFixes(actions)
 	}
 
+	/** Release semantic state while keeping the service available for later requests. */
+	cleanupSemanticCache() {
+		this.mirror.cleanupSemanticCache()
+	}
+
 	/** Dispose mirror resources. */
 	dispose() {
 		this.mirror.dispose()

@@ -9,6 +9,8 @@ export default defineConfig({
 		},
 	},
 	test: {
+		// Allow the retention tests to collect unreachable TypeScript programs.
+		execArgv: ['--expose-gc'],
 		clearMocks: true,
 		coverage: {
 			include: ['src/**/*.ts', 'packages/lupos-server/src/**/*.ts'],

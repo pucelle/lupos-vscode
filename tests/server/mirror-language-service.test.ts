@@ -80,6 +80,10 @@ describe('server mirror language service', {timeout: 15_000}, () => {
 		expect(cache.size).toBe(0)
 
 		cache.set('c:/project/main.ts', {})
+		mirror.cleanupSemanticCache()
+		expect(cache.size).toBe(0)
+
+		cache.set('c:/project/main.ts', {})
 		mirror.dispose()
 
 		expect(cache.size).toBe(0)

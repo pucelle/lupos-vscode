@@ -31,8 +31,8 @@ export class MirrorLanguageService {
 	/** Mirror sources and their most recent generated snapshots. */
 	private readonly sourcesByFile: Map<string, MirrorSource> = new Map()
 
-	/** Real Program revision represented by the retained mirror sources. */
-	private sourcesProgram: TS.Program | null = null
+	/** An idle mirror must not keep an obsolete program alive between requests. */
+	private sourcesProgram: WeakRef<TS.Program> | null = null
 
 	/** Monotonic identifier for the current real Program. */
 	private revision: number = 0
@@ -115,9 +115,20 @@ export class MirrorLanguageService {
 		return this.context.program.getSourceFile(fileName)
 	}
 
+	/** Release both programs without disposing the reusable mirror host. */
+	cleanupSemanticCache() {
+		this.service.cleanupSemanticCache()
+		this.clearSources()
+	}
+
 	/** Dispose the secondary TypeScript language service. */
 	dispose() {
 		this.service.dispose()
+		this.clearSources()
+	}
+
+	/** Force fresh snapshots and a new mirror revision on the next request. */
+	private clearSources() {
 		this.sourcesByFile.clear()
 		this.sourcesProgram = null
 	}
@@ -150,13 +161,13 @@ export class MirrorLanguageService {
 
 	/** Fall back to the original Program for sources without host snapshots. */
 	private getOriginalSnapshot(fileName: string): TS.IScriptSnapshot | undefined {
-		let sourceFile = this.sourcesProgram?.getSourceFile(fileName)
+		let sourceFile = this.sourcesProgram?.deref()?.getSourceFile(fileName)
 		return sourceFile && ts.ScriptSnapshot.fromString(sourceFile.text)
 	}
 
 	/** Rebuild with current types, reusing the snapshot and version when its text matches. */
 	private getMirrorSource(fileName: string): MirrorSource | undefined {
-		let program = this.sourcesProgram
+		let program = this.sourcesProgram?.deref()
 		let sourceFile = program?.getSourceFile(fileName)
 		if (!program || !sourceFile || !isMirrorableSourceFile(program, sourceFile)) {
 			return undefined
@@ -203,11 +214,11 @@ export class MirrorLanguageService {
 	/** Synchronize versions and remove sources that have left the real Program. */
 	private updateSourcesProgram() {
 		let program = this.context.program
-		if (program === this.sourcesProgram) {
+		if (program === this.sourcesProgram?.deref()) {
 			return
 		}
 
-		this.sourcesProgram = program
+		this.sourcesProgram = new WeakRef(program)
 		this.revision++
 
 		let currentFiles = new Set(

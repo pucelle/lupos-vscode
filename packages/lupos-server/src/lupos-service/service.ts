@@ -17,63 +17,41 @@ import {
 import {LuposCodeFixes} from './code-fixes'
 
 
-/** Provide lupos language service for a single. */
+/** Template features for one TypeScript program. */
 export class LuposService {
 
-	/** Shared project context. */
-	readonly context: ProjectContext
-
-	/** Program owning the current analyzer and feature services. */
-	private program: TS.Program
-
 	/** Current workspace analyzer. */
-	private analyzer!: WorkSpaceAnalyzer
+	private readonly analyzer: WorkSpaceAnalyzer
 
 	/** Template completion provider. */
-	private completion!: LuposCompletion
+	private readonly completion: LuposCompletion
 
 	/** Template quick-info provider. */
-	private quickInfo!: LuposQuickInfo
+	private readonly quickInfo: LuposQuickInfo
 
 	/** Structural template diagnostic provider. */
-	private diagnostics!: TemplateDiagnostics
+	private readonly diagnostics: TemplateDiagnostics
 
 	/** Lupos-specific code-fix provider. */
-	private codeFixes!: LuposCodeFixes
+	private readonly codeFixes: LuposCodeFixes
 
-	/** Program revision already loaded into the workspace analyzer. */
-	private analyzedProgram: TS.Program | null = null
+	/** HTML and SVG need the workspace index only once per program. */
+	private analyzed = false
 
 	constructor(context: ProjectContext) {
-		this.context = context
-		this.program = context.program
-		this.initializeServices()
-	}
-
-	/** Recreate analyzer-backed services for the current Program and checker. */
-	private initializeServices() {
-		this.analyzer = new WorkSpaceAnalyzer(this.context)
+		this.analyzer = new WorkSpaceAnalyzer(context)
 		this.completion = new LuposCompletion(this.analyzer)
 		this.quickInfo = new LuposQuickInfo()
 		this.diagnostics = new TemplateDiagnostics(this.analyzer)
 		this.codeFixes = new LuposCodeFixes(this.analyzer)
 	}
 
-	/** Make sure to reload changed source files. */
-	private beFresh(template?: Template) {
-		let program = this.context.program
-		if (program !== this.program) {
-			this.program = program
-			this.analyzedProgram = null
-			this.initializeServices()
+	/** Paint resolves its constructors directly from lexical scope. */
+	private ensureAnalyzed(template?: Template) {
+		if (!this.analyzed && template?.tagName !== 'paint') {
+			this.analyzer.update()
+			this.analyzed = true
 		}
-
-		if (template?.tagName === 'paint' || this.analyzedProgram === program) {
-			return
-		}
-
-		this.analyzer.update()
-		this.analyzedProgram = program
 	}
 
 	getCompletionInfo(template: Template, temOffset: number): TS.CompletionInfo | undefined {
@@ -87,7 +65,7 @@ export class LuposService {
 			return undefined
 		}
 
-		this.beFresh(template)
+		this.ensureAnalyzed(template)
 
 		return this.completion.getCompletionInfo(part, piece, template)
 	}
@@ -103,7 +81,7 @@ export class LuposService {
 			return undefined
 		}
 
-		this.beFresh(template)
+		this.ensureAnalyzed(template)
 
 		return this.completion.getCompletionEntryDetails(part, piece, template, name)
 	}
@@ -134,7 +112,7 @@ export class LuposService {
 			return part.type === TemplatePartType.FlowControl ? this.quickInfo.getQuickInfo(part, piece) : undefined
 		}
 
-		this.beFresh()
+		this.ensureAnalyzed()
 
 		if (part.type === TemplatePartType.Event && piece.type === TemplatePartPieceType.Name) {
 			let event = this.analyzer.getTemplateEvent(part, template)
@@ -160,7 +138,7 @@ export class LuposService {
 			return undefined
 		}
 
-		this.beFresh(template)
+		this.ensureAnalyzed(template)
 
 		let event
 		if (template.tagName === 'paint') {
@@ -197,7 +175,7 @@ export class LuposService {
 	}
 
 	modifyDiagnostics(template: Template, modifier: DiagnosticModifier) {
-		this.beFresh()
+		this.ensureAnalyzed()
 		this.diagnostics.diagnoseHTMLSyntax(template, modifier)
 		this.diagnostics.diagnoseFunctionContextTemplate(template, modifier)
 		this.diagnostics.diagnose(template.parts, template, modifier)
@@ -214,7 +192,7 @@ export class LuposService {
 			return undefined
 		}
 
-		this.beFresh()
+		this.ensureAnalyzed()
 
 		return this.codeFixes.getCodeFixes(part, piece, template, errorCodes)
 	}

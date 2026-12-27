@@ -1,6 +1,12 @@
 # Changes
 
 
+# 1.4.1
+
+- Fixed a memory leak that kept old TypeScript programs alive across edits and template completions.
+- Fixed a memory leak when TypeScript clears its semantic cache or disposes the language service. The plugin now releases cached mirror data and rebuilds it on demand after cleanup.
+
+
 # 1.4.0
 
 - Added support for `paint` templates from `lupos.paint`, including syntax highlighting, typed completions, auto-imports, diagnostics, hover, navigation, references and rename.

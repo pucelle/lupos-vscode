@@ -20,14 +20,26 @@ export class TemplateServiceRouter implements TemplateLanguageService {
 	readonly context: ProjectContext
 	readonly tsService: TS.LanguageService
 
-	private luposService: LuposService
+	/** Analyzer state belongs to the same program as its templates and type checker. */
+	private readonly services = new WeakMap<TS.Program, LuposService>()
 
 	constructor(context: ProjectContext) {
 		this.context = context
 		this.tsService = context.service
-		this.luposService = new LuposService(context)
 
 		Logger.log('Lupos Plugin Started')
+	}
+
+	/** Reuse the analyzer without keeping old or disposed programs alive. */
+	private get luposService() {
+		let program = this.context.program
+		let service = this.services.get(program)
+		if (!service) {
+			service = new LuposService(this.context)
+			this.services.set(program, service)
+		}
+
+		return service
 	}
 
 	getCompletionsAtPosition(template: Template, temOffset: number, gloOffset: number): TS.CompletionInfo | undefined {

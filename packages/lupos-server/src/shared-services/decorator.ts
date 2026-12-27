@@ -56,7 +56,7 @@ export class TSLanguageServiceProxy {
 		this.wrapGetRenameInfo()
 		this.wrapFindRenameLocations()
 		this.wrapGetJsxClosingTagAtPosition()
-		this.wrapDispose()
+		this.wrapServiceLifecycle()
 	}
 
 	/** Decorate with low level typescript language service. */
@@ -660,8 +660,13 @@ export class TSLanguageServiceProxy {
 		})
 	}
 
-	/** Dispose mirror resources with the decorated TypeScript service. */
-	private wrapDispose() {
+	/** Keep the mirror's lifetime in sync with the original language service. */
+	private wrapServiceLifecycle() {
+		this.wrap('cleanupSemanticCache', callOriginal => {
+			this.mirrorService.cleanupSemanticCache()
+			return callOriginal()
+		})
+
 		this.wrap('dispose', callOriginal => {
 			this.mirrorService.dispose()
 			return callOriginal()
